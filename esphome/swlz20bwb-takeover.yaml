@@ -1,0 +1,360 @@
+# Defiant Hubspace water leak detector (SWLZ20BWB): run the sensor board from an ESP32 DevKit with ESPHome, in place of
+# the Afero radio. Local, no cloud. The stock radio (Leedarson LA02301, an ESP32-U4WDH with flash encryption on) is
+# held in reset and never boots; nothing is flashed to it and removing one jumper puts the detector back to stock.
+#
+# STATUS. Verified live on the board with Home Assistant, Fri 12/11/2026 (ESPHome 2026.10.0, jumper wires and clips,
+# no solder): temperature and humidity (CHT8315), motion "Tamper" (STK8321), and "Water" from the 4 ft sensing rope.
+# Mapped by meter and logger but NOT verified end to end, so their entities start disabled in Home Assistant:
+# the push button, the status LED, the buzzer (held probes on Q2 and on Pad 5 made no sound; see docs/04).
+# This published file differs from the bench build in four small ways (docs/04 section 7); it validates and compiles
+# but has not itself been flashed.
+#
+# What the stock cloud never gives you: the real temperature and humidity. Hubspace only reports normal/alerting.
+#
+# Hookup (docs/04-LOCAL-CONTROL-TAKEOVER.md; the 9-pad row is on the radio module, Pad 1 at the GND-marked end):
+#   module Pad 3 (RST)  -> battery minus tab         holds the radio in reset; stays on the whole time
+#   DevKit GND          -> battery minus tab         the one common ground
+#   DevKit GPIO21       -> module Pad 6 (SDA)        direct, the board has its own 4.69 kOhm pull-ups
+#   DevKit GPIO22       -> module Pad 7 (SCL)        direct
+#   DevKit GPIO34       -> 1 kOhm -> J1 pad f        rope sense voltage (ADC)
+#   optional: GPIO27 -> 1 kOhm -> S1 pad B (button), GPIO25 -> 1 kOhm -> Pad 4 (LED), GPIO26 -> 1 kOhm -> Q2 base
+# The DevKit runs from USB only: nothing on its 3V3 or VIN pins. The sensor board keeps its own CR123A cell.
+# Order: rope plug fully seated first, USB on, then the cell in. To stop: cell out, then USB off. With the cell in and
+# the DevKit unpowered, the board's pull-ups would feed the DevKit through its pin protection diodes.
+#
+# Hot-plug: once a second the config looks for both chips, sets them up when they answer and starts over when they
+# stop. Insert or swap the cell at any time; both sensors are back within a second, no reset of the DevKit needed.
+#
+# Use as a remote package: put the substitutions you want to change in your own file, then
+#   packages:
+#     leak: github://ciaran-png/defiant-hubspace-water-leak/esphome/swlz20bwb-takeover.yaml@main
+# and keep wifi_ssid, wifi_password, api_encryption_key and ota_password in your ESPHome secrets file.
+substitutions:
+  device_name: defiant-leak-sensor
+  friendly_name: Defiant Leak Sensor
+  # I2C in the board's own order: Pad 6 = SDA, Pad 7 = SCL. If "I2C bus status" stays on "waiting" for both chips,
+  # your two clips are most likely reversed (the board is easy to read upside down): swap these two values here
+  # instead of moving the clips.
+  i2c_sda_pin: GPIO21        # -> module Pad 6 (SDA), direct, no resistor
+  i2c_scl_pin: GPIO22        # -> module Pad 7 (SCL), direct, no resistor
+  water_adc_pin: GPIO34      # -> 1 kOhm -> J1 pad f (rope jack, bottom row, right-hand solder tab)
+  # Rope thresholds, volts at J1 pad f with the radio in reset (docs/03 section 4): bone dry 0.14 to 0.30,
+  # damp braid about 0.91, tip in water 1.64 to 1.66, rope under water 3.155.
+  water_wet_volts: "1.30"    # at or above: Water on
+  water_dry_volts: "1.15"    # below: Water off
+  cht_read_seconds: "10"     # how often temperature and humidity go to Home Assistant
+  # STK8321 slope (any-motion) threshold, register 0x28. The stock radio writes 0xFF. The bench ran 0x28, which
+  # trips on a nudge of the housing. Lower = more sensitive.
+  stk_slope_threshold: "0x28"
+  # Optional, not verified end to end. Leave unwired if you do not need them.
+  button_pin: GPIO27         # -> 1 kOhm -> S1 pad B (goes to 3.3 V while pressed)
+  status_led_pin: GPIO25     # -> 1 kOhm -> module Pad 4 (LED cathode, active LOW)
+  buzzer_pin: GPIO26         # -> 1 kOhm -> Q2 Leg 2 (base). Module Pad 5 reaches that base through capacitor C12
+  buzzer_frequency: 2700Hz   # a starting guess; the stock tone was never captured
+
+esphome:
+  name: ${device_name}
+  friendly_name: ${friendly_name}
+  on_boot:
+    # The buzzer pin must idle LOW: a steady HIGH would hold Q2 on.
+    priority: 600
+    then:
+      - output.turn_off: buzzer_out
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+logger:
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  # As run on the bench. The DevKit is on USB power, so modem sleep would save nothing.
+  power_save_mode: none
+
+i2c:
+  id: bus_a
+  sda: ${i2c_sda_pin}
+  scl: ${i2c_scl_pin}
+  frequency: 100kHz          # the stock radio runs this bus at about 94 kHz
+  scan: true
+
+globals:
+  # True once the chip has answered and been set up; false again as soon as a read fails (cell pulled).
+  - id: stk_ready
+    type: bool
+    initial_value: "false"
+  - id: cht_ready
+    type: bool
+    initial_value: "false"
+
+sensor:
+  # Rope sense voltage. 20 samples a second, peak of the last half second, four results a second. This fast
+  # value feeds the "Water" binary sensor and stays inside the ESP32.
+  - platform: adc
+    id: water_raw
+    internal: true
+    pin: ${water_adc_pin}
+    attenuation: 12db
+    update_interval: 50ms
+    filters:
+      - max:
+          window_size: 10
+          send_every: 5
+
+  # The same voltage for Home Assistant: sent when it moves by 50 mV, and at least every 30 s.
+  - platform: copy
+    source_id: water_raw
+    id: water_level
+    name: "Water level"
+    entity_category: diagnostic
+    accuracy_decimals: 3
+    filters:
+      - or:
+          - throttle: 30s
+          - delta: 0.05
+
+  # CHT8315 at 0x40, published by the interval below.
+  - platform: template
+    id: cht_temperature
+    name: "Temperature"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: never
+
+  - platform: template
+    id: cht_humidity
+    name: "Humidity"
+    unit_of_measurement: "%"
+    device_class: humidity
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+
+  - platform: wifi_signal
+    name: "WiFi signal"
+    update_interval: 60s
+
+  - platform: uptime
+    name: "Uptime"
+
+text_sensor:
+  # "STK(0x0F)=ONLINE | CHT(0x40)=ONLINE" when both chips answer; "waiting" while the cell is out, the J4 ribbon
+  # is unplugged (0x40 only) or SDA and SCL are swapped.
+  - platform: template
+    id: bus_diag
+    name: "I2C bus status"
+    entity_category: diagnostic
+    update_interval: never
+
+binary_sensor:
+  - platform: status
+    name: "Status"
+
+  # Wet at or above water_wet_volts, dry below water_dry_volts. delayed_off: water climbing the braid takes about
+  # three seconds to settle, and the reading must stay dry for 2 s before "Water" clears, so it never chatters.
+  - platform: analog_threshold
+    id: water
+    name: "Water"
+    device_class: moisture
+    sensor_id: water_raw
+    threshold:
+      upper: ${water_wet_volts}
+      lower: ${water_dry_volts}
+    filters:
+      - delayed_off: 2s
+
+  # STK8321 at 0x0F: on when the interrupt status register 0x09 is not zero. Held 5 s after the last motion.
+  - platform: template
+    id: stk_motion
+    name: "Tamper"
+    device_class: tamper
+    filters:
+      - delayed_off: 5s
+
+  # Optional, not verified through the DevKit. S1 pad B measured as tied to 3.3 V while pressed (active HIGH).
+  - platform: gpio
+    id: push_button
+    name: "Button"
+    disabled_by_default: true
+    pin:
+      number: ${button_pin}
+      mode:
+        input: true
+        pulldown: true
+    filters:
+      - delayed_on_off: 30ms
+
+output:
+  # Optional, not verified through the DevKit. Open drain: the pin only ever sinks, through 1 kOhm.
+  - platform: gpio
+    id: status_led_out
+    pin:
+      number: ${status_led_pin}
+      inverted: true
+      mode:
+        output: true
+        open_drain: true
+
+  # Optional, open item: no audible result on the bench with held probes (docs/04 section 6).
+  - platform: ledc
+    id: buzzer_out
+    pin: ${buzzer_pin}
+    frequency: ${buzzer_frequency}
+
+light:
+  - platform: binary
+    name: "Status LED"
+    disabled_by_default: true
+    output: status_led_out
+
+script:
+  - id: beep
+    then:
+      - output.set_level:
+          id: buzzer_out
+          level: 50%
+      - delay: 200ms
+      - output.turn_off: buzzer_out
+
+  # Six tones, 2.0 to 4.0 kHz, 250 ms each: listen for the loudest, then set buzzer_frequency.
+  - id: buzzer_sweep
+    then:
+      - output.ledc.set_frequency: { id: buzzer_out, frequency: 2000Hz }
+      - output.set_level: { id: buzzer_out, level: 50% }
+      - delay: 250ms
+      - output.turn_off: buzzer_out
+      - delay: 120ms
+      - output.ledc.set_frequency: { id: buzzer_out, frequency: 2400Hz }
+      - output.set_level: { id: buzzer_out, level: 50% }
+      - delay: 250ms
+      - output.turn_off: buzzer_out
+      - delay: 120ms
+      - output.ledc.set_frequency: { id: buzzer_out, frequency: 2700Hz }
+      - output.set_level: { id: buzzer_out, level: 50% }
+      - delay: 250ms
+      - output.turn_off: buzzer_out
+      - delay: 120ms
+      - output.ledc.set_frequency: { id: buzzer_out, frequency: 3100Hz }
+      - output.set_level: { id: buzzer_out, level: 50% }
+      - delay: 250ms
+      - output.turn_off: buzzer_out
+      - delay: 120ms
+      - output.ledc.set_frequency: { id: buzzer_out, frequency: 3500Hz }
+      - output.set_level: { id: buzzer_out, level: 50% }
+      - delay: 250ms
+      - output.turn_off: buzzer_out
+      - delay: 120ms
+      - output.ledc.set_frequency: { id: buzzer_out, frequency: 4000Hz }
+      - output.set_level: { id: buzzer_out, level: 50% }
+      - delay: 250ms
+      - output.turn_off: buzzer_out
+      - output.ledc.set_frequency: { id: buzzer_out, frequency: "${buzzer_frequency}" }
+
+button:
+  - platform: template
+    name: "Buzzer test"
+    disabled_by_default: true
+    on_press:
+      - script.execute: beep
+  - platform: template
+    name: "Buzzer frequency sweep"
+    disabled_by_default: true
+    on_press:
+      - script.execute: buzzer_sweep
+
+# ---------------- the two I2C chips, hot-plug ----------------
+interval:
+  - interval: 1s
+    then:
+      - lambda: |-
+          static uint32_t tick = 0;
+          static uint32_t cht_since = 0;   // seconds since the CHT8315 last came online
+          tick++;
+          uint8_t reg = 0x00, buf[2] = {0, 0};
+
+          // STK8321 accelerometer, 0x0F. Register 0x00 is the chip id (0x23).
+          if (!id(stk_ready)) {
+            if (id(bus_a).write_readv(0x0F, &reg, 1, buf, 1) == esphome::i2c::ERROR_OK) {
+              ESP_LOGI("stk8321", "online, chip id 0x%02X (expected 0x23)", buf[0]);
+              // The stock radio's set-up values (docs/03 section 2), with the slope threshold from the
+              // substitution. 0x21 = 0x87 goes last: it latches the interrupt and clears any pending one.
+              const uint8_t stk_init[9][2] = {
+                {0x0F, 0x03}, {0x16, 0x07}, {0x2A, 0x04}, {0x19, 0x04},
+                {0x20, 0x05}, {0x21, 0x07}, {0x28, ${stk_slope_threshold}},
+                {0x11, 0x74}, {0x21, 0x87},
+              };
+              for (const auto &w : stk_init) id(bus_a).write(0x0F, w, 2);
+              id(stk_ready) = true;
+            }
+          } else {
+            uint8_t r09 = 0x09, sts = 0;
+            if (id(bus_a).write_readv(0x0F, &r09, 1, &sts, 1) == esphome::i2c::ERROR_OK) {
+              if (sts != 0) {
+                // The interrupt is latched: clear it, so the next read shows new motion only.
+                const uint8_t clr[2] = {0x21, 0x87};
+                id(bus_a).write(0x0F, clr, 2);
+              }
+              id(stk_motion).publish_state(sts != 0);
+            } else {
+              id(stk_ready) = false;
+            }
+          }
+
+          // CHT8315 temperature and humidity, 0x40. Register 0xFE = 0x5959 (maker), 0xFF = 0x8315 (part).
+          if (!id(cht_ready)) {
+            uint8_t rfe = 0xFE;
+            if (id(bus_a).write_readv(0x40, &rfe, 1, buf, 2) == esphome::i2c::ERROR_OK) {
+              uint16_t mfg = ((uint16_t)buf[0] << 8) | buf[1];
+              uint8_t rff = 0xFF;
+              id(bus_a).write_readv(0x40, &rff, 1, buf, 2);
+              uint16_t dev = ((uint16_t)buf[0] << 8) | buf[1];
+              ESP_LOGI("cht8315", "online, maker 0x%04X part 0x%04X (expected 0x5959, 0x8315)", mfg, dev);
+              // The config value the stock radio writes to register 0x03.
+              const uint8_t cfg[3] = {0x03, 0x08, 0x21};
+              id(bus_a).write(0x40, cfg, 3);
+              id(cht_ready) = true;
+              cht_since = 0;
+            }
+          }
+          if (id(cht_ready)) {
+            // Read once a second (the stock radio's own rate while awake), so a pulled cell shows at once.
+            uint8_t rt = 0x00, rh = 0x01, tb[2] = {0, 0}, hb[2] = {0, 0};
+            if (id(bus_a).write_readv(0x40, &rt, 1, tb, 2) == esphome::i2c::ERROR_OK &&
+                id(bus_a).write_readv(0x40, &rh, 1, hb, 2) == esphome::i2c::ERROR_OK) {
+              // Publish every second for the first five after the chip appears, then every cht_read_seconds.
+              if (cht_since < 5 || tick % ${cht_read_seconds} == 0) {
+                // Temperature: signed 16-bit, top 13 bits, 0.03125 degC per step.
+                int16_t raw_t = (int16_t)(((uint16_t)tb[0] << 8) | tb[1]);
+                // Humidity: low 15 bits over 32768, in percent.
+                uint16_t raw_h = ((uint16_t)hb[0] << 8) | hb[1];
+                id(cht_temperature).publish_state((float)(raw_t >> 3) * 0.03125f);
+                id(cht_humidity).publish_state((float)(raw_h & 0x7FFF) / 32768.0f * 100.0f);
+              }
+              cht_since++;
+            } else {
+              id(cht_ready) = false;
+            }
+          }
+
+          char stbuf[80];
+          snprintf(stbuf, sizeof(stbuf), "STK(0x0F)=%s | CHT(0x40)=%s",
+                   id(stk_ready) ? "ONLINE" : "waiting",
+                   id(cht_ready) ? "ONLINE" : "waiting");
+          static std::string last_s;
+          if (last_s != stbuf) {
+            last_s = stbuf;
+            id(bus_diag).publish_state(stbuf);
+          }

@@ -1,0 +1,2211 @@
+diff --git a/CHANGELOG.rst b/CHANGELOG.rst
+index 00e8a96..6f63f69 100644
+--- a/CHANGELOG.rst
++++ b/CHANGELOG.rst
+@@ -2,6 +2,22 @@
+ Changelog
+ =========
+ 
++Version 9.6.0
++=============
++
++ * Add ``bridge.water_leak_sensors`` (``WaterLeakSensorController``) for the
++   ``water-leak-sensor`` device class (Defiant ``SWLZ20BWB``). It exposes the
++   ``water-detected``, ``temperature-alert`` and ``humidity-alert`` binary
++   sensors, the freeze and humidity thresholds and alert resend interval as
++   numbers, and the buzz pattern, humidity detection and alarm silencing as
++   selects, all writable through ``set_state``. The freeze threshold follows
++   the bridge's ``temperature_unit``. The sensor deep-sleeps between events
++   and the cloud reports it unavailable while it sleeps, so the item and its
++   parent on ``bridge.devices`` stay ``available`` while the cloud serves its
++   states. The cloud flag is kept in the new ``awake`` field and its reported
++   update time in ``last_seen``; ``available`` does not detect a dead
++   sensor, so use ``last_seen`` and the battery level for that.
++
+ Version 9.5.0
+ =============
+ 
+diff --git a/docs/user/controllers/index.rst b/docs/user/controllers/index.rst
+index 5137cfc..9ed2309 100644
+--- a/docs/user/controllers/index.rst
++++ b/docs/user/controllers/index.rst
+@@ -49,6 +49,8 @@ To find available actions for a device, open the page for that controller (or ca
+      - :doc:`security_systems_sensors`
+    * - ``bridge.valves``
+      - :doc:`valves`
++   * - ``bridge.water_leak_sensors``
++     - :doc:`water_leak_sensors`
+ 
+ .. toctree::
+    :maxdepth: 1
+@@ -68,6 +70,7 @@ To find available actions for a device, open the page for that controller (or ca
+    security_systems_keypads
+    security_systems_sensors
+    valves
++   water_leak_sensors
+ 
+ .. seealso::
+ 
+diff --git a/docs/user/controllers/water_leak_sensors.rst b/docs/user/controllers/water_leak_sensors.rst
+new file mode 100644
+index 0000000..a23bdda
+--- /dev/null
++++ b/docs/user/controllers/water_leak_sensors.rst
+@@ -0,0 +1,43 @@
++Water Leak Sensors
++==================
++
++The Defiant ``SWLZ20BWB`` water leak, freeze and humidity sensor reports the
++``water-leak-sensor`` device class. The cloud only reports whether each alert
++is ``normal`` or ``alerting``; it does not report a temperature or humidity
++reading. Battery level and Wi-Fi signal are on ``bridge.devices``.
++
++The sensor runs on batteries and deep-sleeps between events. The cloud reports
++its ``available`` state as ``False`` while it sleeps and ``True`` only while it
++is awake, and keeps serving the last reported states in between. Items on
++``bridge.water_leak_sensors`` and the parent record on ``bridge.devices``
++therefore stay ``available`` whenever the cloud returns the sensor's states,
++and the item carries the cloud flag in ``awake``.
++
++``available`` does not detect a dead sensor: one with a flat battery or out of
++Wi-Fi range still reads ``available`` with its last alert states. Watch
++``last_seen`` (the update time the cloud reports for the ``awake`` flag, as a
++UTC ``datetime``) and the battery level on ``bridge.devices`` to spot a sensor
++that has stopped waking up.
++
++The freeze threshold (``("temperature", "cold-threshold")``) is reported in
++the bridge's ``temperature_unit``. The cloud defines its range in °C (0 to
++40.5 in 0.5 steps); on a Fahrenheit bridge the range becomes 32 to 104 °F in
++whole degrees.
++
++Thresholds, the buzz pattern, humidity detection and alarm silencing are set
++with ``set_state``. The sensor sleeps between events, so a change may only
++reach it the next time it wakes:
++
++.. code-block:: python
++
++    await bridge.water_leak_sensors.set_state(
++        device_id,
++        numbers={("humidity-high-threshold", None): 80},
++        selects={("buzz-pattern", None): "silent"},
++    )
++
++.. autoclass:: aioafero.v1.controllers.water_leak_sensor.WaterLeakSensorController
++   :members:
++   :show-inheritance:
++   :inherited-members: get_device, subscribe, items
++   :no-index:
+diff --git a/pyproject.toml b/pyproject.toml
+index f4c169d..d14f676 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
+ 
+ [project]
+ name = "aioafero"
+-version = "9.5.0"
++version = "9.6.0"
+ dependencies = [
+   "aiohttp>=3.14.3",
+   "beautifulsoup4>=4.12.0",
+diff --git a/src/aioafero/v1/__init__.py b/src/aioafero/v1/__init__.py
+index a891197..bb8015f 100644
+--- a/src/aioafero/v1/__init__.py
++++ b/src/aioafero/v1/__init__.py
+@@ -25,6 +25,7 @@ __all__ = [
+     "ThermostatController",
+     "TokenData",
+     "ValveController",
++    "WaterLeakSensorController",
+     "models",
+ ]
+ 
+@@ -69,6 +70,7 @@ from .controllers.security_system_sensor import SecuritySystemSensorController
+ from .controllers.switch import SwitchController
+ from .controllers.thermostat import ThermostatController
+ from .controllers.valve import ValveController
++from .controllers.water_leak_sensor import WaterLeakSensorController
+ 
+ AferoModelResource = (
+     models.Blinds
+@@ -88,6 +90,7 @@ AferoModelResource = (
+     | models.PortableAC
+     | models.SecuritySystem
+     | models.SecuritySystemSensor
++    | models.WaterLeakSensor
+ )
+ 
+ AferoController = (
+@@ -108,6 +111,7 @@ AferoController = (
+     | SecuritySystemController
+     | SecuritySystemKeypadController
+     | SecuritySystemSensorController
++    | WaterLeakSensorController
+ )
+ 
+ 
+@@ -220,6 +224,7 @@ class AferoBridgeV1:
+         self.add_controller("switches", SwitchController)
+         self.add_controller("thermostats", ThermostatController)
+         self.add_controller("valves", ValveController)
++        self.add_controller("water_leak_sensors", WaterLeakSensorController)
+         self._enable_conclave = enable_conclave
+         self._closed = False
+         self._conclave: ConclaveClient | None = None
+diff --git a/src/aioafero/v1/controllers/device.py b/src/aioafero/v1/controllers/device.py
+index 3a74219..783aee4 100644
+--- a/src/aioafero/v1/controllers/device.py
++++ b/src/aioafero/v1/controllers/device.py
+@@ -7,9 +7,19 @@ from aioafero.v1.models.resource import DeviceInformation, ResourceTypes
+ from .base import AferoBinarySensor, AferoSensor, BaseResourcesController
+ from .event import AferoEvent, EventType
+ 
++# Battery devices that deep-sleep between events. The cloud reports them
++# unavailable while they sleep, so they stay available while it serves their
++# states. See ``WaterLeakSensorController``.
++SLEEPING_DEVICE_CLASSES: set[str] = {ResourceTypes.WATER_LEAK_SENSOR.value}
++
+ 
+ class DeviceController(BaseResourcesController[Device]):
+-    """Top-level / parent devices on ``bridge.devices`` (read-only)."""
++    """Top-level / parent devices on ``bridge.devices`` (read-only).
++
++    ``available`` mirrors the cloud's ``available`` state, except for device
++    classes in ``SLEEPING_DEVICE_CLASSES`` (water leak sensors), which stay
++    available while the cloud serves their states.
++    """
+ 
+     ITEM_TYPE_ID = ResourceTypes.DEVICE
+     ITEM_TYPES = []
+@@ -37,13 +47,14 @@ class DeviceController(BaseResourcesController[Device]):
+         :return: Newly initialized resource
+         """
+         available: bool = False
++        sleeps = afero_device.device_class in SLEEPING_DEVICE_CLASSES
+         sensors: dict[str, AferoSensor] = {}
+         binary_sensors: dict[str, AferoBinarySensor] = {}
+         wifi_mac: str | None = None
+         ble_mac: str | None = None
+         for state in afero_device.states:
+             if state.functionClass == "available":
+-                available = state.value
++                available = state.value or sleeps
+             elif sensor := await self.initialize_sensor(state, afero_device.id):
+                 if isinstance(sensor, AferoBinarySensor):
+                     binary_sensors[sensor.id] = sensor
+@@ -216,10 +227,12 @@ class DeviceController(BaseResourcesController[Device]):
+         """
+         cur_item = self.get_device(afero_device.id)
+         updated_keys = set()
++        sleeps = cur_item.device_information.device_class in SLEEPING_DEVICE_CLASSES
+         for state in afero_device.states:
+             if state.functionClass == "available":
+-                if cur_item.available != state.value:
+-                    cur_item.available = state.value
++                available = state.value or sleeps
++                if cur_item.available != available:
++                    cur_item.available = available
+                     updated_keys.add(state.functionClass)
+             elif update_key := await self.update_sensor(state, cur_item):
+                 updated_keys.add(update_key)
+diff --git a/src/aioafero/v1/controllers/water_leak_sensor.py b/src/aioafero/v1/controllers/water_leak_sensor.py
+new file mode 100644
+index 0000000..f19503e
+--- /dev/null
++++ b/src/aioafero/v1/controllers/water_leak_sensor.py
+@@ -0,0 +1,247 @@
++"""Controller holding and managing Afero IoT resources of type `water-leak-sensor`."""
++
++from dataclasses import replace
++from datetime import UTC, datetime
++import math
++
++from aioafero.device import AferoDevice, AferoState, get_function_from_device
++from aioafero.errors import DeviceNotFound
++from aioafero.types import TemperatureUnit
++from aioafero.v1.models import features
++from aioafero.v1.models.resource import DeviceInformation, ResourceTypes
++from aioafero.v1.models.water_leak_sensor import WaterLeakSensor, WaterLeakSensorPut
++
++from .base import AferoBinarySensor, BaseResourcesController, NumbersName
++
++COLD_THRESHOLD: tuple[str, str] = ("temperature", "cold-threshold")
++
++
++def _last_seen(state: AferoState) -> datetime | None:
++    """Convert the ``available`` state's update time to a UTC datetime."""
++    if not state.lastUpdateTime:
++        return None
++    return datetime.fromtimestamp(state.lastUpdateTime / 1000, tz=UTC)
++
++
++class WaterLeakSensorController(BaseResourcesController[WaterLeakSensor]):
++    """Water leak sensors on ``bridge.water_leak_sensors``.
++
++    Tracks the water, freeze (``temperature-alert``) and humidity alerts as
++    binary sensors, the alert thresholds and resend interval as numbers, and
++    the buzzer pattern, humidity detection and alarm silencing as selects.
++    Battery level and Wi-Fi signal are reported by ``bridge.devices`` like
++    every other parent device.
++
++    The sensor is battery powered and deep-sleeps between events. The cloud
++    reports ``available`` as ``False`` while it sleeps and ``True`` only while
++    it is awake, and it keeps serving the last reported states in between.
++    So ``available`` on this controller's items (and on the parent in
++    ``bridge.devices``) is ``True`` whenever the cloud returns the sensor's
++    states, and the cloud flag is kept in ``awake``. ``last_seen`` holds the
++    update time the cloud reports for that flag, so a consumer can tell a
++    sensor that stopped waking up (flat battery, out of Wi-Fi range) from one
++    that is asleep; ``available`` alone cannot. A Forbidden state poll marks the
++    item unavailable and the next poll or discovery that returns its states
++    sets it back to ``True``, so while state polls stay Forbidden the item
++    can flip back and forth once per discovery interval.
++
++    The freeze threshold is reported in the bridge's ``temperature_unit``.
++    The cloud defines its range in °C (0 to 40.5 in 0.5 steps); on a
++    Fahrenheit bridge the range is converted to whole degrees inside the
++    °C range (32 to 104 °F), matching the whole-degree values the cloud and
++    Conclave report.
++    """
++
++    ITEM_TYPE_ID = ResourceTypes.DEVICE
++    ITEM_TYPES = [ResourceTypes.WATER_LEAK_SENSOR]
++    ITEM_CLS = WaterLeakSensor
++    # Binary sensors map key -> alerting value
++    ITEM_BINARY_SENSORS: dict[str, str] = {
++        "water-detected": "alerting",
++        "temperature-alert": "alerting",
++        "humidity-alert": "alerting",
++    }
++    # Elements that map to numbers. func class / func instance to unit
++    ITEM_NUMBERS: dict[tuple[str, str | None], NumbersName] = {
++        COLD_THRESHOLD: NumbersName(unit="°C", display_name="Freeze Alert Threshold"),
++        ("humidity-high-threshold", None): NumbersName(
++            unit="%", display_name="Humidity High Threshold"
++        ),
++        ("humidity-low-threshold", None): NumbersName(
++            unit="%", display_name="Humidity Low Threshold"
++        ),
++        ("alert-attribute-resend-interval", None): NumbersName(
++            unit="minutes", display_name="Alert Resend Interval"
++        ),
++    }
++    # Elements that map to selects. func class / func instance to name
++    ITEM_SELECTS: dict[tuple[str, str | None], str] = {
++        ("buzz-pattern", None): "Buzz Pattern",
++        ("humidity-detection-enabled", None): "Humidity Detection",
++        ("silence-alarm", None): "Silence Alarm",
++    }
++
++    async def initialize_elem(self, afero_device: AferoDevice) -> WaterLeakSensor:
++        """Initialize the element.
++
++        :param afero_device: Afero Device that contains the updated states
++
++        :return: Newly initialized resource
++        """
++        self._logger.info("Initializing %s", afero_device.id)
++        awake: bool = False
++        last_seen: datetime | None = None
++        numbers: dict[tuple[str, str | None], features.NumbersFeature] = {}
++        selects: dict[tuple[str, str | None], features.SelectFeature] = {}
++        binary_sensors: dict[str, AferoBinarySensor] = {}
++        for state in afero_device.states:
++            func_def = get_function_from_device(
++                afero_device.functions, state.functionClass, state.functionInstance
++            )
++            if number := await self.initialize_number(func_def, state):
++                numbers[number[0]] = self._in_bridge_unit(number[1])
++            elif select := await self.initialize_select(afero_device.functions, state):
++                selects[select[0]] = select[1]
++            elif state.functionClass == "available":
++                awake = state.value
++                last_seen = _last_seen(state)
++            elif sensor := await self.initialize_sensor(state, afero_device.device_id):
++                binary_sensors[sensor.id] = sensor
++
++        self._items[afero_device.id] = WaterLeakSensor(
++            _id=afero_device.id,
++            available=True,
++            awake=awake,
++            last_seen=last_seen,
++            binary_sensors=binary_sensors,
++            device_information=DeviceInformation(
++                device_class=afero_device.device_class,
++                default_image=afero_device.default_image,
++                default_name=afero_device.default_name,
++                manufacturer=afero_device.manufacturerName,
++                model=afero_device.model,
++                name=afero_device.friendly_name,
++                parent_id=afero_device.device_id,
++                children=afero_device.children,
++                functions=afero_device.functions,
++            ),
++            numbers=numbers,
++            selects=selects,
++        )
++        return self._items[afero_device.id]
++
++    async def update_elem(self, afero_device: AferoDevice) -> set:
++        """Update the Water Leak Sensor with the latest API data.
++
++        :param afero_device: Afero Device that contains the updated states
++
++        :return: States that have been modified
++        """
++        cur_item = self.get_device(afero_device.id)
++        updated_keys = set()
++        if not cur_item.available:
++            cur_item.available = True
++            updated_keys.add("available")
++        if update_key := await self._update_cold_threshold_unit(cur_item):
++            updated_keys.add(update_key)
++        for state in afero_device.states:
++            if state.functionClass == "available":
++                if cur_item.awake != state.value:
++                    cur_item.awake = state.value
++                    updated_keys.add("awake")
++                if (seen := _last_seen(state)) and seen != cur_item.last_seen:
++                    cur_item.last_seen = seen
++                    updated_keys.add("last_seen")
++            elif (
++                (update_key := await self.update_sensor(state, cur_item))
++                or (update_key := await self.update_number(state, cur_item))
++                or (update_key := await self.update_select(state, cur_item))
++            ):
++                updated_keys.add(update_key)
++        return updated_keys
++
++    def _in_bridge_unit(
++        self, number: features.NumbersFeature
++    ) -> features.NumbersFeature:
++        """Express the freeze threshold's range in the bridge's unit.
++
++        The cloud defines the range in °C. Other numbers are returned as-is.
++        """
++        if (number.function_class, number.function_instance) != COLD_THRESHOLD:
++            return number
++        if self._bridge.temperature_unit != TemperatureUnit.FAHRENHEIT:
++            return replace(number, unit="°C")
++        return replace(
++            number,
++            min=math.ceil(number.min * 9 / 5 + 32),
++            max=math.floor(number.max * 9 / 5 + 32),
++            step=1,
++            unit="°F",
++        )
++
++    async def _update_cold_threshold_unit(
++        self, cur_item: WaterLeakSensor
++    ) -> str | None:
++        """Rebuild the freeze threshold range after the bridge unit changed.
++
++        The value itself is refreshed by the states of the same poll.
++        """
++        cold = cur_item.numbers.get(COLD_THRESHOLD)
++        if cold is None:
++            return None
++        expected_unit = (
++            "°F"
++            if self._bridge.temperature_unit == TemperatureUnit.FAHRENHEIT
++            else "°C"
++        )
++        if cold.unit == expected_unit:
++            return None
++        func_def = get_function_from_device(
++            cur_item.device_information.functions, *COLD_THRESHOLD
++        )
++        _, number = await self.initialize_number(
++            func_def,
++            AferoState(
++                functionClass=COLD_THRESHOLD[0],
++                functionInstance=COLD_THRESHOLD[1],
++                value=cold.value,
++            ),
++        )
++        cur_item.numbers[COLD_THRESHOLD] = self._in_bridge_unit(number)
++        return f"number-{COLD_THRESHOLD}"
++
++    async def set_state(
++        self,
++        device_id: str,
++        *,
++        numbers: dict[tuple[str, str | None], float] | None = None,
++        selects: dict[tuple[str, str | None], str] | None = None,
++    ) -> None:
++        """Update water leak sensor numbers and selects in the cloud.
++
++        Keys the sensor did not report at discovery are ignored. Values are
++        sent as given; the freeze threshold is in the bridge's
++        ``temperature_unit``. The sensor sleeps between events, so a change
++        may only reach it the next time it wakes.
++
++        Args:
++            device_id: Device ID from this controller.
++            numbers: Number features keyed by ``(functionClass, functionInstance)``.
++            selects: Select features keyed by ``(functionClass, functionInstance)``.
++
++        """
++        update_obj = WaterLeakSensorPut()
++        try:
++            cur_item = self.get_device(device_id)
++        except DeviceNotFound:
++            self._logger.info("Unable to find device %s", device_id)
++            return
++        for key, val in (numbers or {}).items():
++            if key not in cur_item.numbers:
++                continue
++            update_obj.numbers[key] = replace(cur_item.numbers[key], value=val)
++        for key, val in (selects or {}).items():
++            if key not in cur_item.selects:
++                continue
++            update_obj.selects[key] = replace(cur_item.selects[key], selected=val)
++        await self.update(device_id, obj_in=update_obj)
+diff --git a/src/aioafero/v1/models/__init__.py b/src/aioafero/v1/models/__init__.py
+index c773909..789559d 100644
+--- a/src/aioafero/v1/models/__init__.py
++++ b/src/aioafero/v1/models/__init__.py
+@@ -36,6 +36,8 @@ __all__ = [
+     "ThermostatPut",
+     "Valve",
+     "ValvePut",
++    "WaterLeakSensor",
++    "WaterLeakSensorPut",
+ ]
+ 
+ 
+@@ -56,3 +58,4 @@ from .sensor import AferoBinarySensor, AferoSensor
+ from .switch import Switch, SwitchPut
+ from .thermostat import Thermostat, ThermostatPut
+ from .valve import Valve, ValvePut
++from .water_leak_sensor import WaterLeakSensor, WaterLeakSensorPut
+diff --git a/src/aioafero/v1/models/resource.py b/src/aioafero/v1/models/resource.py
+index 3f7b4d3..d5ace7a 100644
+--- a/src/aioafero/v1/models/resource.py
++++ b/src/aioafero/v1/models/resource.py
+@@ -29,6 +29,7 @@ class ResourceTypes(Enum):
+     SWITCH = "switch"
+     THERMOSTAT = "thermostat"
+     UNKNOWN = "unknown"
++    WATER_LEAK_SENSOR = "water-leak-sensor"
+     WATER_TIMER = "water-timer"
+ 
+     @classmethod
+diff --git a/src/aioafero/v1/models/water_leak_sensor.py b/src/aioafero/v1/models/water_leak_sensor.py
+new file mode 100644
+index 0000000..92d120b
+--- /dev/null
++++ b/src/aioafero/v1/models/water_leak_sensor.py
+@@ -0,0 +1,41 @@
++"""Representation of an Afero Water Leak Sensor and its corresponding updates."""
++
++from dataclasses import dataclass, field
++from datetime import datetime
++
++from aioafero.v1.models import features
++
++from .resource import ResourceTypes
++from .standard_mixin import StandardMixin
++
++
++@dataclass(kw_only=True)
++class WaterLeakSensor(StandardMixin):
++    """Representation of an Afero Water Leak Sensor.
++
++    The sensor runs on batteries and deep-sleeps between events. The cloud
++    reports its ``available`` state as ``False`` while it sleeps and ``True``
++    only while it is awake. ``available`` on this model stays ``True`` while
++    the cloud keeps serving the sensor's states, and the cloud flag is kept
++    in ``awake``. ``last_seen`` is the update time the cloud reports for that
++    flag (when the sensor last woke up or went back to sleep), or ``None`` if
++    the cloud reported no time. A sensor whose ``last_seen`` stops advancing has stopped
++    waking up, which ``available`` does not show.
++    """
++
++    type: ResourceTypes = ResourceTypes.WATER_LEAK_SENSOR
++
++    awake: bool = False
++    last_seen: datetime | None = None
++
++
++@dataclass
++class WaterLeakSensorPut:
++    """States that can be updated for a Water Leak Sensor."""
++
++    numbers: dict[tuple[str, str | None], features.NumbersFeature] | None = field(
++        default_factory=dict, repr=False, init=False
++    )
++    selects: dict[tuple[str, str | None], features.SelectFeature] | None = field(
++        default_factory=dict, repr=False, init=False
++    )
+diff --git a/tests/v1/controllers/test_device.py b/tests/v1/controllers/test_device.py
+index 8c9cdde..98c65ed 100644
+--- a/tests/v1/controllers/test_device.py
++++ b/tests/v1/controllers/test_device.py
+@@ -14,6 +14,7 @@ a21_light = utils.create_devices_from_data("light-a21.json")[0]
+ zandra_light = utils.create_devices_from_data("fan-ZandraFan.json")[1]
+ freezer = utils.create_devices_from_data("freezer.json")[0]
+ door_lock = utils.create_devices_from_data("door-lock-TBD.json")[0]
++WATER_LEAK_DUMP = "water-leak-sensor-SWLZ20BWB.json"
+ 
+ 
+ @pytest.fixture
+@@ -240,6 +241,28 @@ async def test_update_elem_sensor(mocked_controller):
+     assert updates == {"available", "sensor-wifi-rssi"}
+ 
+ 
++@pytest.mark.asyncio
++@pytest.mark.parametrize(
++    ("filename", "sleeps"),
++    [
++        # Deep-sleeping sensors stay available while the cloud serves states
++        (WATER_LEAK_DUMP, True),
++        # Everything else mirrors the cloud flag
++        ("light-a21.json", False),
++    ],
++)
++async def test_available_while_asleep(mocked_controller, filename, sleeps):
++    bridge = mocked_controller._bridge
++    dev = utils.create_devices_from_data(filename)[0]
++    for value in (False, True, False):
++        modify_state(dev, AferoState(functionClass="available", value=value))
++        await bridge.events.generate_events_from_data(
++            [utils.create_hs_raw_from_device(dev)]
++        )
++        await bridge.async_block_until_done()
++        assert mocked_controller[dev.id].available is (value or sleeps)
++
++
+ @pytest.mark.asyncio
+ async def test_update_elem_binary_sensor(mocked_controller):
+     await mocked_controller.initialize_elem(freezer)
+diff --git a/tests/v1/controllers/test_water_leak_sensor.py b/tests/v1/controllers/test_water_leak_sensor.py
+new file mode 100644
+index 0000000..43aa2b9
+--- /dev/null
++++ b/tests/v1/controllers/test_water_leak_sensor.py
+@@ -0,0 +1,567 @@
++"""Test Water Leak Sensors"""
++
++from datetime import UTC, datetime
++import logging
++from unittest.mock import AsyncMock
++
++from aiohttp import web_exceptions
++import pytest
++
++from aioafero.device import AferoState
++from aioafero.types import TemperatureUnit
++from aioafero.v1.conclave import events as conclave_events
++from aioafero.v1.controllers import event
++from aioafero.v1.controllers.base import AferoBinarySensor
++from aioafero.v1.models import features
++from tests.v1 import utils
++
++DUMP = "water-leak-sensor-SWLZ20BWB.json"
++sensor = utils.create_devices_from_data(DUMP)[0]
++sensor_id = "47b6575e-47b5-4253-b164-0c54f9e5234b"
++
++COLD = ("temperature", "cold-threshold")
++HUMIDITY_HIGH = ("humidity-high-threshold", None)
++HUMIDITY_LOW = ("humidity-low-threshold", None)
++RESEND = ("alert-attribute-resend-interval", None)
++BUZZ = ("buzz-pattern", None)
++HUMIDITY_DETECTION = ("humidity-detection-enabled", None)
++SILENCE = ("silence-alarm", None)
++
++
++def _sensor_with(*states: AferoState):
++    """Load the dump and override the given states."""
++    dev = utils.create_devices_from_data(DUMP)[0]
++    for state in states:
++        utils.modify_state(dev, state)
++    return dev
++
++
++def _available(value: bool, last_update: int = 0) -> AferoState:
++    return AferoState(
++        functionClass="available", value=value, lastUpdateTime=last_update
++    )
++
++
++def _cold(value: float) -> AferoState:
++    return AferoState(
++        functionClass="temperature",
++        functionInstance="cold-threshold",
++        value=value,
++        lastUpdateTime=0,
++    )
++
++
++# Synthetic wake / sleep times in epoch ms
++WOKE_MS = 1_780_000_000_000
++SLEPT_MS = WOKE_MS + 300_000
++
++
++async def _poll(controller, dev=sensor):
++    await controller._bridge.events.generate_events_from_data(
++        [utils.create_hs_raw_from_device(dev)]
++    )
++    await controller._bridge.async_block_until_done()
++
++
++@pytest.fixture
++def mocked_controller(mocked_bridge, mocker):
++    mocker.patch("time.time", return_value=12345)
++    return mocked_bridge.water_leak_sensors
++
++
++@pytest.fixture
++async def seeded_controller(mocked_controller):
++    await _poll(mocked_controller)
++    assert len(mocked_controller.items) == 1
++    return mocked_controller
++
++
++@pytest.mark.asyncio
++async def test_initialize(mocked_controller):
++    await mocked_controller.initialize_elem(sensor)
++    assert len(mocked_controller.items) == 1
++    dev = mocked_controller.items[0]
++    assert dev.id == sensor_id
++    assert dev.available is True
++    assert dev.awake is True
++    # The anonymized dump carries no update times
++    assert dev.last_seen is None
++    assert dev.binary_sensors == {
++        f"{name}|None": AferoBinarySensor(
++            id=f"{name}|None",
++            owner="86e4bb5f-698d-475d-ac11-a63cd1a99edf",
++            current_value="normal",
++            _error="alerting",
++            instance=None,
++        )
++        for name in ("water-detected", "temperature-alert", "humidity-alert")
++    }
++    for name in ("water-detected", "temperature-alert", "humidity-alert"):
++        assert dev.binary_sensors[f"{name}|None"].value is False
++    # Battery and Wi-Fi signal are reported by the device controller
++    assert dev.sensors == {}
++    assert dev.numbers == {
++        COLD: features.NumbersFeature(
++            value=4.5,
++            min=0,
++            max=40.5,
++            step=0.5,
++            name="Freeze Alert Threshold",
++            unit="°C",
++            function_class="temperature",
++            function_instance="cold-threshold",
++        ),
++        HUMIDITY_HIGH: features.NumbersFeature(
++            value=85,
++            min=0,
++            max=100,
++            step=1,
++            name="Humidity High Threshold",
++            unit="%",
++            function_class="humidity-high-threshold",
++            function_instance=None,
++        ),
++        HUMIDITY_LOW: features.NumbersFeature(
++            value=0,
++            min=0,
++            max=100,
++            step=1,
++            name="Humidity Low Threshold",
++            unit="%",
++            function_class="humidity-low-threshold",
++            function_instance=None,
++        ),
++        RESEND: features.NumbersFeature(
++            value=10,
++            min=0,
++            max=240,
++            step=1,
++            name="Alert Resend Interval",
++            unit="minutes",
++            function_class="alert-attribute-resend-interval",
++            function_instance=None,
++        ),
++    }
++    assert dev.selects == {
++        BUZZ: features.SelectFeature(
++            selected="preset-2",
++            selects={"custom", "preset-1", "preset-2", "preset-3", "silent"},
++            name="Buzz Pattern",
++            function_class="buzz-pattern",
++            function_instance=None,
++        ),
++        HUMIDITY_DETECTION: features.SelectFeature(
++            selected="on",
++            selects={"on", "off"},
++            name="Humidity Detection",
++            function_class="humidity-detection-enabled",
++            function_instance=None,
++        ),
++        SILENCE: features.SelectFeature(
++            selected="not-silenced",
++            selects={"not-silenced", "silence"},
++            name="Silence Alarm",
++            function_class="silence-alarm",
++            function_instance=None,
++        ),
++    }
++    assert dev.device_information.model == "Water Leak Sensor"
++    assert dev.device_information.manufacturer == "Defiant"
++
++
++FREEZE_C = features.NumbersFeature(
++    value=4.5,
++    min=0,
++    max=40.5,
++    step=0.5,
++    name="Freeze Alert Threshold",
++    unit="°C",
++    function_class="temperature",
++    function_instance="cold-threshold",
++)
++FREEZE_F = features.NumbersFeature(
++    value=40,
++    min=32,
++    max=104,
++    step=1,
++    name="Freeze Alert Threshold",
++    unit="°F",
++    function_class="temperature",
++    function_instance="cold-threshold",
++)
++
++
++@pytest.mark.asyncio
++async def test_initialize_fahrenheit(mocked_controller):
++    # With units=fahrenheit the cloud returns temperature states in °F while
++    # the function definition keeps its °C range (see portable-ac-f.json)
++    mocked_controller._bridge.temperature_unit = TemperatureUnit.FAHRENHEIT
++    await _poll(mocked_controller, _sensor_with(_cold(40)))
++    dev = mocked_controller[sensor_id]
++    assert dev.numbers[COLD] == FREEZE_F
++    # Other numbers are not temperatures
++    assert dev.numbers[HUMIDITY_HIGH].unit == "%"
++    assert dev.numbers[HUMIDITY_HIGH].max == 100
++
++
++@pytest.mark.asyncio
++async def test_temperature_unit_change(seeded_controller):
++    bridge = seeded_controller._bridge
++    assert seeded_controller[sensor_id].numbers[COLD] == FREEZE_C
++    # adjust_temperature_unit triggers a discovery poll with the new unit
++    bridge.temperature_unit = TemperatureUnit.FAHRENHEIT
++    await _poll(seeded_controller, _sensor_with(_cold(40)))
++    assert seeded_controller[sensor_id].numbers[COLD] == FREEZE_F
++    bridge.temperature_unit = TemperatureUnit.CELSIUS
++    await _poll(seeded_controller, _sensor_with(_cold(4.5)))
++    assert seeded_controller[sensor_id].numbers[COLD] == FREEZE_C
++
++
++@pytest.mark.asyncio
++async def test_without_cold_threshold(mocked_controller):
++    dev = _sensor_with()
++    dev.states = [s for s in dev.states if s.functionClass != "temperature"]
++    await _poll(mocked_controller, dev)
++    mocked_controller._bridge.temperature_unit = TemperatureUnit.FAHRENHEIT
++    await _poll(mocked_controller, dev)
++    assert COLD not in mocked_controller[sensor_id].numbers
++    assert HUMIDITY_HIGH in mocked_controller[sensor_id].numbers
++
++
++@pytest.mark.asyncio
++async def test_set_state_fahrenheit(mocked_controller, mocker):
++    mocked_controller._bridge.temperature_unit = TemperatureUnit.FAHRENHEIT
++    await _poll(mocked_controller, _sensor_with(_cold(40)))
++    update_afero_api = utils.mock_update_api(mocked_controller, mocker)
++    await mocked_controller.set_state(sensor_id, numbers={COLD: 36})
++    await mocked_controller._bridge.async_block_until_done()
++    # Sent as given; update_afero_api adds units=fahrenheit to the request
++    assert update_afero_api.await_args.args[1][0]["value"] == 36
++    number = mocked_controller[sensor_id].numbers[COLD]
++    assert (number.value, number.unit) == (36, "°F")
++
++
++@pytest.mark.asyncio
++async def test_bridge_routing(seeded_controller):
++    bridge = seeded_controller._bridge
++    assert bridge.water_leak_sensors[sensor_id].available is True
++    # The sensor has no children, so it is also a parent device
++    parent = bridge.devices[sensor_id]
++    assert parent.sensors["battery-level"].value == 100
++    assert parent.sensors["battery-level"].unit == "%"
++    assert "battery-level" not in bridge.water_leak_sensors[sensor_id].sensors
++
++
++@pytest.mark.asyncio
++async def test_update_elem(seeded_controller):
++    dev_update = _sensor_with(
++        _available(False),
++        AferoState(functionClass="water-detected", value="alerting", lastUpdateTime=0),
++        AferoState(
++            functionClass="temperature-alert", value="alerting", lastUpdateTime=0
++        ),
++        AferoState(functionClass="humidity-alert", value="alerting", lastUpdateTime=0),
++        AferoState(
++            functionClass="temperature",
++            functionInstance="cold-threshold",
++            value=2.5,
++            lastUpdateTime=0,
++        ),
++        AferoState(functionClass="humidity-high-threshold", value=70, lastUpdateTime=0),
++        AferoState(functionClass="buzz-pattern", value="silent", lastUpdateTime=0),
++        AferoState(functionClass="silence-alarm", value="silence", lastUpdateTime=0),
++    )
++    updates = await seeded_controller.update_elem(dev_update)
++    dev = seeded_controller.items[0]
++    assert dev.available is True
++    assert dev.awake is False
++    for name in ("water-detected", "temperature-alert", "humidity-alert"):
++        assert dev.binary_sensors[f"{name}|None"].value is True
++    assert dev.numbers[COLD].value == 2.5
++    assert dev.numbers[HUMIDITY_HIGH].value == 70
++    assert dev.selects[BUZZ].selected == "silent"
++    assert dev.selects[SILENCE].selected == "silence"
++    assert updates == {
++        "awake",
++        "binary-water-detected|None",
++        "binary-temperature-alert|None",
++        "binary-humidity-alert|None",
++        "number-('temperature', 'cold-threshold')",
++        "number-('humidity-high-threshold', None)",
++        "select-('buzz-pattern', None)",
++        "select-('silence-alarm', None)",
++    }
++
++
++@pytest.mark.asyncio
++async def test_update_elem_no_updates(seeded_controller):
++    assert await seeded_controller.update_elem(_sensor_with()) == set()
++
++
++@pytest.mark.asyncio
++@pytest.mark.parametrize(
++    ("first", "second"),
++    [
++        # Discovered while asleep, then wakes up
++        (False, True),
++        # Discovered while awake, then goes back to sleep
++        (True, False),
++        # Stays asleep across polls
++        (False, False),
++    ],
++)
++async def test_sleeping_sensor_stays_available(mocked_controller, first, second):
++    await _poll(mocked_controller, _sensor_with(_available(first)))
++    dev = mocked_controller[sensor_id]
++    assert dev.available is True
++    assert dev.awake is first
++
++    await _poll(mocked_controller, _sensor_with(_available(second)))
++    dev = mocked_controller[sensor_id]
++    assert dev.available is True
++    assert dev.awake is second
++    # The parent device (battery level, Wi-Fi signal) stays available too
++    assert mocked_controller._bridge.devices[sensor_id].available is True
++
++
++@pytest.mark.asyncio
++async def test_last_seen(mocked_controller):
++    await _poll(mocked_controller, _sensor_with(_available(True, WOKE_MS)))
++    woke = datetime.fromtimestamp(WOKE_MS / 1000, tz=UTC)
++    assert mocked_controller[sensor_id].last_seen == woke
++
++    await _poll(mocked_controller, _sensor_with(_available(False, SLEPT_MS)))
++    slept = datetime.fromtimestamp(SLEPT_MS / 1000, tz=UTC)
++    assert mocked_controller[sensor_id].last_seen == slept
++
++    # A sensor that stopped waking up: the cloud keeps serving the same
++    # states, so it stays available and only last_seen shows it went stale
++    await _poll(mocked_controller, _sensor_with(_available(False, SLEPT_MS)))
++    dev = mocked_controller[sensor_id]
++    assert dev.available is True
++    assert dev.awake is False
++    assert dev.last_seen == slept
++    # A state without an update time leaves it unchanged
++    await _poll(mocked_controller, _sensor_with(_available(False)))
++    assert mocked_controller[sensor_id].last_seen == slept
++
++
++def _forbid_state_polls(bridge, mocker):
++    return mocker.patch.object(
++        bridge,
++        "_fetch_device_states",
++        AsyncMock(side_effect=web_exceptions.HTTPForbidden()),
++    )
++
++
++@pytest.mark.asyncio
++@pytest.mark.parametrize("recover_by", ["discovery", "state_poll"])
++async def test_forbidden_poll_then_recovery(seeded_controller, mocker, recover_by):
++    bridge = seeded_controller._bridge
++    fetch = _forbid_state_polls(bridge, mocker)
++    await bridge.fetch_all_device_states()
++    fetch.assert_awaited()
++    assert seeded_controller[sensor_id].available is False
++
++    callback = mocker.Mock()
++    seeded_controller.subscribe(callback)
++    # The next successful poll restores it, even while the sensor sleeps
++    asleep = _sensor_with(_available(False))
++    if recover_by == "discovery":
++        await _poll(seeded_controller, asleep)
++    else:
++        mocker.patch.object(
++            bridge,
++            "_fetch_device_states",
++            AsyncMock(return_value=(sensor_id, asleep.states)),
++        )
++        # Same fan-out as the bridge's state polling loop
++        devices = await bridge.fetch_all_device_states()
++        for device in await bridge.events.split_devices(devices):
++            bridge.events.emit(
++                event.EventType.RESOURCE_UPDATE_RESPONSE,
++                {"type": "update", "device_id": device.id, "device": device},
++            )
++        await bridge.async_block_until_done()
++    dev = seeded_controller[sensor_id]
++    assert dev.available is True
++    assert dev.awake is False
++    emitted = [c.args for c in callback.call_args_list]
++    assert any(
++        evt == event.EventType.RESOURCE_UPDATED
++        and item.id == sensor_id
++        and item.available is True
++        for evt, item in emitted
++    )
++
++
++@pytest.mark.asyncio
++async def test_conclave_push(seeded_controller, mocker):
++    bridge = seeded_controller._bridge
++    callback = mocker.Mock()
++    seeded_controller.subscribe(callback)
++    # The sensor goes to sleep
++    assert await conclave_events.apply_status_change(
++        bridge,
++        {
++            "id": sensor.device_id,
++            "status": {"available": False, "updatedTimestamp": SLEPT_MS},
++        },
++    )
++    await bridge.async_block_until_done()
++    dev = seeded_controller[sensor_id]
++    assert dev.available is True
++    assert dev.awake is False
++    assert dev.last_seen == datetime.fromtimestamp(SLEPT_MS / 1000, tz=UTC)
++    assert bridge.devices[sensor_id].available is True
++    # Water is detected
++    assert await conclave_events.apply_attr_change(
++        bridge, {"id": sensor.device_id, "attribute": {"id": 401, "value": "01"}}
++    )
++    await bridge.async_block_until_done()
++    assert dev.binary_sensors["water-detected|None"].value is True
++    assert [c.args[0] for c in callback.call_args_list] == [
++        event.EventType.RESOURCE_UPDATED
++    ] * 2
++
++
++@pytest.mark.asyncio
++@pytest.mark.parametrize(
++    ("unit", "expected"),
++    [
++        (TemperatureUnit.CELSIUS, 2.5),
++        # Conclave converts every temperature-class value to whole °F
++        (TemperatureUnit.FAHRENHEIT, 36),
++    ],
++)
++async def test_conclave_cold_threshold(mocked_controller, unit, expected):
++    bridge = mocked_controller._bridge
++    bridge.temperature_unit = unit
++    initial = 4.5 if unit == TemperatureUnit.CELSIUS else 40
++    await _poll(mocked_controller, _sensor_with(_cold(initial)))
++    assert await conclave_events.apply_attr_change(
++        bridge, {"id": sensor.device_id, "attribute": {"id": 200, "value": "2.5"}}
++    )
++    await bridge.async_block_until_done()
++    number = mocked_controller[sensor_id].numbers[COLD]
++    assert number.value == expected
++    assert number.unit == ("°F" if unit == TemperatureUnit.FAHRENHEIT else "°C")
++
++
++@pytest.mark.asyncio
++async def test_emitting(bridge):
++    dev_update = utils.create_devices_from_data(DUMP)[0]
++    bridge.events.emit(
++        event.EventType.RESOURCE_ADDED,
++        {"type": "add", "device_id": dev_update.id, "device": dev_update},
++    )
++    await bridge.async_block_until_done()
++    assert len(bridge.water_leak_sensors._items) == 1
++    utils.modify_state(
++        dev_update,
++        AferoState(functionClass="water-detected", value="alerting", lastUpdateTime=0),
++    )
++    bridge.events.emit(
++        event.EventType.RESOURCE_UPDATED,
++        {"type": "update", "device_id": dev_update.id, "device": dev_update},
++    )
++    await bridge.async_block_until_done()
++    assert (
++        bridge.water_leak_sensors[dev_update.id]
++        .binary_sensors["water-detected|None"]
++        .value
++        is True
++    )
++
++
++@pytest.mark.asyncio
++@pytest.mark.parametrize(
++    ("attr", "key", "value"),
++    [
++        ("numbers", COLD, 2.5),
++        ("numbers", HUMIDITY_HIGH, 70),
++        ("numbers", HUMIDITY_LOW, 20),
++        ("numbers", RESEND, 30),
++        ("selects", BUZZ, "preset-1"),
++        ("selects", HUMIDITY_DETECTION, "off"),
++        ("selects", SILENCE, "silence"),
++    ],
++)
++async def test_set_state(seeded_controller, mocker, attr, key, value):
++    update_afero_api = utils.mock_update_api(seeded_controller, mocker)
++    await seeded_controller.set_state(sensor_id, **{attr: {key: value}})
++    await seeded_controller._bridge.async_block_until_done()
++    update_afero_api.assert_awaited_once_with(
++        sensor_id,
++        [
++            {
++                "functionClass": key[0],
++                "functionInstance": key[1],
++                "value": value,
++                "lastUpdateTime": mocker.ANY,
++            }
++        ],
++    )
++    feature = getattr(seeded_controller.items[0], attr)[key]
++    assert (feature.value if attr == "numbers" else feature.selected) == value
++
++
++@pytest.mark.asyncio
++async def test_set_state_multiple(seeded_controller, mocker):
++    update_afero_api = utils.mock_update_api(seeded_controller, mocker)
++    await seeded_controller.set_state(
++        sensor_id,
++        numbers={COLD: 3.0, HUMIDITY_LOW: 15},
++        selects={BUZZ: "preset-3", SILENCE: "silence"},
++    )
++    await seeded_controller._bridge.async_block_until_done()
++    update_afero_api.assert_awaited_once()
++    sent = update_afero_api.await_args.args[1]
++    assert {(s["functionClass"], s["functionInstance"], s["value"]) for s in sent} == {
++        ("temperature", "cold-threshold", 3.0),
++        ("humidity-low-threshold", None, 15),
++        ("buzz-pattern", None, "preset-3"),
++        ("silence-alarm", None, "silence"),
++    }
++
++
++@pytest.mark.asyncio
++@pytest.mark.parametrize(
++    "kwargs",
++    [
++        # Nothing requested
++        {},
++        # Keys the sensor does not have
++        {"numbers": {("nope", None): 1}, "selects": {("nope", None): "nope"}},
++        # A select key passed as a number and the other way round
++        {"numbers": {BUZZ: 1}, "selects": {COLD: "nope"}},
++        # Values that match the current state
++        {"numbers": {COLD: 4.5}, "selects": {BUZZ: "preset-2"}},
++    ],
++)
++async def test_set_state_no_updates(seeded_controller, mocker, kwargs):
++    update_afero_api = utils.mock_update_api(seeded_controller, mocker)
++    await seeded_controller.set_state(sensor_id, **kwargs)
++    await seeded_controller._bridge.async_block_until_done()
++    update_afero_api.assert_not_awaited()
++    dev = seeded_controller.items[0]
++    assert dev.numbers[COLD].value == 4.5
++    assert dev.selects[BUZZ].selected == "preset-2"
++
++
++@pytest.mark.asyncio
++async def test_set_state_invalid_dev(seeded_controller, mocker, caplog):
++    caplog.set_level(logging.INFO)
++    update_afero_api = utils.mock_update_api(seeded_controller, mocker)
++    await seeded_controller.set_state("nope", numbers={COLD: 2.5})
++    update_afero_api.assert_not_awaited()
++    assert "Unable to find device nope" in caplog.text
++
++
++@pytest.mark.asyncio
++async def test_set_state_rejected(seeded_controller, mocker):
++    # A rejected write (HTTP 400) leaves the cached state unchanged
++    utils.mock_update_api(seeded_controller, mocker, return_value=False)
++    await seeded_controller.set_state(sensor_id, selects={BUZZ: "silent"})
++    await seeded_controller._bridge.async_block_until_done()
++    assert seeded_controller.items[0].selects[BUZZ].selected == "preset-2"
+diff --git a/tests/v1/device_dumps/water-leak-sensor-SWLZ20BWB.json b/tests/v1/device_dumps/water-leak-sensor-SWLZ20BWB.json
+new file mode 100644
+index 0000000..1176244
+--- /dev/null
++++ b/tests/v1/device_dumps/water-leak-sensor-SWLZ20BWB.json
+@@ -0,0 +1,992 @@
++[
++  {
++    "id": "47b6575e-47b5-4253-b164-0c54f9e5234b",
++    "device_id": "86e4bb5f-698d-475d-ac11-a63cd1a99edf",
++    "model": "Water Leak Sensor",
++    "device_class": "water-leak-sensor",
++    "default_name": "Water Leak Sensor",
++    "default_image": "water-leak-sensor-icon",
++    "friendly_name": "friendly-device-0",
++    "capabilities": [
++      {
++        "functionClass": "available",
++        "type": "boolean",
++        "schedulable": null,
++        "functionInstance": null,
++        "_opts": {}
++      },
++      {
++        "functionClass": "visible",
++        "type": "boolean",
++        "schedulable": null,
++        "functionInstance": null,
++        "_opts": {}
++      },
++      {
++        "functionClass": "direct",
++        "type": "boolean",
++        "schedulable": null,
++        "functionInstance": null,
++        "_opts": {}
++      },
++      {
++        "functionClass": "ble-mac-address",
++        "type": "string",
++        "schedulable": null,
++        "functionInstance": null,
++        "_opts": {}
++      },
++      {
++        "functionClass": "geo-coordinates",
++        "type": "object",
++        "schedulable": null,
++        "functionInstance": "system-device-location",
++        "_opts": {}
++      },
++      {
++        "functionClass": "scheduler-flags",
++        "type": "numeric",
++        "schedulable": null,
++        "functionInstance": null,
++        "_opts": {}
++      },
++      {
++        "functionClass": "wifi-ssid",
++        "type": "string",
++        "schedulable": null,
++        "functionInstance": null,
++        "_opts": {}
++      },
++      {
++        "functionClass": "wifi-rssi",
++        "type": "numeric",
++        "schedulable": null,
++        "functionInstance": null,
++        "_opts": {}
++      },
++      {
++        "functionClass": "wifi-steady-state",
++        "type": "category",
++        "schedulable": null,
++        "functionInstance": null,
++        "_opts": {
++          "values": [
++            "not-connected",
++            "pending",
++            "connected",
++            "unknown-failure",
++            "association-failure",
++            "handshake-failed",
++            "echo-failed",
++            "ssid-not-found",
++            "ntp-failed"
++          ],
++          "categoryValues": [
++            {
++              "name": "not-connected",
++              "values": ["0"]
++            },
++            {
++              "name": "pending",
++              "values": ["1"]
++            },
++            {
++              "name": "connected",
++              "values": ["2"]
++            },
++            {
++              "name": "unknown-failure",
++              "values": ["3"]
++            },
++            {
++              "name": "association-failure",
++              "values": ["4"]
++            },
++            {
++              "name": "handshake-failed",
++              "values": ["5"]
++            },
++            {
++              "name": "echo-failed",
++              "values": ["6"]
++            },
++            {
++              "name": "ssid-not-found",
++              "values": ["7"]
++            },
++            {
++              "name": "ntp-failed",
++              "values": ["8"]
++            }
++          ]
++        }
++      },
++      {
++        "functionClass": "wifi-setup-state",
++        "type": "category",
++        "schedulable": null,
++        "functionInstance": null,
++        "_opts": {
++          "values": [
++            "not-connected",
++            "pending",
++            "connected",
++            "unknown-failure",
++            "association-failure",
++            "handshake-failed",
++            "echo-failed",
++            "ssid-not-found",
++            "ntp-failed"
++          ],
++          "categoryValues": [
++            {
++              "name": "not-connected",
++              "values": ["0"]
++            },
++            {
++              "name": "pending",
++              "values": ["1"]
++            },
++            {
++              "name": "connected",
++              "values": ["2"]
++            },
++            {
++              "name": "unknown-failure",
++              "values": ["3"]
++            },
++            {
++              "name": "association-failure",
++              "values": ["4"]
++            },
++            {
++              "name": "handshake-failed",
++              "values": ["5"]
++            },
++            {
++              "name": "echo-failed",
++              "values": ["6"]
++            },
++            {
++              "name": "ssid-not-found",
++              "values": ["7"]
++            },
++            {
++              "name": "ntp-failed",
++              "values": ["8"]
++            }
++          ]
++        }
++      },
++      {
++        "functionClass": "wifi-mac-address",
++        "type": "string",
++        "schedulable": null,
++        "functionInstance": null,
++        "_opts": {}
++      },
++      {
++        "functionClass": "humidity-low-threshold",
++        "type": "numeric",
++        "schedulable": false,
++        "functionInstance": null,
++        "_opts": {
++          "range": {
++            "min": 0,
++            "max": 100,
++            "step": 1
++          }
++        }
++      },
++      {
++        "functionClass": "temperature-alert",
++        "type": "category",
++        "schedulable": false,
++        "functionInstance": null,
++        "_opts": {
++          "values": ["normal", "alerting"],
++          "categoryValues": [
++            {
++              "name": "normal",
++              "values": ["0"]
++            },
++            {
++              "name": "alerting",
++              "values": ["1"]
++            }
++          ]
++        }
++      },
++      {
++        "functionClass": "water-detected",
++        "type": "category",
++        "schedulable": false,
++        "functionInstance": null,
++        "_opts": {
++          "values": ["alerting", "normal"],
++          "categoryValues": [
++            {
++              "name": "alerting",
++              "values": ["1"]
++            },
++            {
++              "name": "normal",
++              "values": ["0"]
++            }
++          ]
++        }
++      },
++      {
++        "functionClass": "humidity-high-threshold",
++        "type": "numeric",
++        "schedulable": false,
++        "functionInstance": null,
++        "_opts": {
++          "range": {
++            "min": 0,
++            "max": 100,
++            "step": 1
++          }
++        }
++      },
++      {
++        "functionClass": "alert-attribute-resend-interval",
++        "type": "numeric",
++        "schedulable": false,
++        "functionInstance": null,
++        "_opts": {
++          "range": {
++            "min": 0,
++            "max": 240,
++            "step": 1
++          }
++        }
++      },
++      {
++        "functionClass": "buzz-pattern",
++        "type": "category",
++        "schedulable": false,
++        "functionInstance": null,
++        "_opts": {
++          "values": ["preset-3", "preset-2", "silent", "custom", "preset-1"],
++          "categoryValues": [
++            {
++              "name": "preset-3",
++              "values": ["3"]
++            },
++            {
++              "name": "preset-2",
++              "values": ["2"]
++            },
++            {
++              "name": "silent",
++              "values": ["4"]
++            },
++            {
++              "name": "custom",
++              "values": ["0"]
++            },
++            {
++              "name": "preset-1",
++              "values": ["1"]
++            }
++          ]
++        }
++      },
++      {
++        "functionClass": "battery-level",
++        "type": "numeric",
++        "schedulable": false,
++        "functionInstance": null,
++        "_opts": {
++          "range": {
++            "min": 0,
++            "max": 100,
++            "step": 1
++          }
++        }
++      },
++      {
++        "functionClass": "humidity-alert",
++        "type": "category",
++        "schedulable": false,
++        "functionInstance": null,
++        "_opts": {
++          "values": ["normal", "alerting"],
++          "categoryValues": [
++            {
++              "name": "normal",
++              "values": ["0"]
++            },
++            {
++              "name": "alerting",
++              "values": ["1"]
++            }
++          ]
++        }
++      },
++      {
++        "functionClass": "humidity-detection-enabled",
++        "type": "category",
++        "schedulable": false,
++        "functionInstance": null,
++        "_opts": {
++          "values": ["on", "off"],
++          "categoryValues": [
++            {
++              "name": "on",
++              "values": ["1"]
++            },
++            {
++              "name": "off",
++              "values": ["0"]
++            }
++          ]
++        }
++      },
++      {
++        "functionClass": "temperature",
++        "type": "numeric",
++        "schedulable": false,
++        "functionInstance": "cold-threshold",
++        "_opts": {
++          "range": {
++            "min": 0,
++            "max": 40.5,
++            "step": 0.5
++          }
++        }
++      },
++      {
++        "functionClass": "silence-alarm",
++        "type": "category",
++        "schedulable": false,
++        "functionInstance": null,
++        "_opts": {
++          "values": ["silence", "not-silenced"],
++          "categoryValues": [
++            {
++              "name": "silence",
++              "values": ["1"]
++            },
++            {
++              "name": "not-silenced",
++              "values": ["0"]
++            }
++          ]
++        }
++      }
++    ],
++    "functions": [
++      {
++        "id": "3186cf50-106e-449a-a73d-d98c1c5fa228",
++        "createdTimestampMs": 1761000017109,
++        "updatedTimestampMs": 1761000017109,
++        "functionClass": "humidity-low-threshold",
++        "type": "numeric",
++        "schedulable": false,
++        "values": [
++          {
++            "id": "b50420d0-262e-4437-a11d-8f0399759956",
++            "createdTimestampMs": 1761000017132,
++            "updatedTimestampMs": 1761000017132,
++            "name": "humidity-low-threshold",
++            "deviceValues": [
++              {
++                "id": "963dc793-0b29-4376-a430-8c0b6feab8d2",
++                "createdTimestampMs": 1761000017154,
++                "updatedTimestampMs": 1761000017154,
++                "type": "attribute",
++                "key": "203"
++              }
++            ],
++            "range": {
++              "min": 0,
++              "max": 100,
++              "step": 1
++            }
++          }
++        ]
++      },
++      {
++        "id": "835c6e0d-e21f-4551-8331-50f01092c6b0",
++        "createdTimestampMs": 1761000017469,
++        "updatedTimestampMs": 1761000017469,
++        "functionClass": "temperature-alert",
++        "type": "category",
++        "schedulable": false,
++        "values": [
++          {
++            "id": "58cc269b-276e-4387-933e-f8b6ff5169d2",
++            "createdTimestampMs": 1761000017500,
++            "updatedTimestampMs": 1761000017500,
++            "name": "normal",
++            "deviceValues": [
++              {
++                "id": "e6153a0b-548b-4f0a-be61-1050d73488b9",
++                "createdTimestampMs": 1761000017524,
++                "updatedTimestampMs": 1761000017524,
++                "type": "attribute",
++                "key": "402",
++                "value": "0"
++              }
++            ],
++            "range": {}
++          },
++          {
++            "id": "82fa62ab-ce17-4bde-8391-31a30c24f7b1",
++            "createdTimestampMs": 1761000017537,
++            "updatedTimestampMs": 1761000017537,
++            "name": "alerting",
++            "deviceValues": [
++              {
++                "id": "37bffca6-e3db-4254-bbdb-bafb31e07c7c",
++                "createdTimestampMs": 1761000017557,
++                "updatedTimestampMs": 1761000017557,
++                "type": "attribute",
++                "key": "402",
++                "value": "1"
++              }
++            ],
++            "range": {}
++          }
++        ]
++      },
++      {
++        "id": "03e0c764-d892-4c23-8f24-1c2852464834",
++        "createdTimestampMs": 1761000017355,
++        "updatedTimestampMs": 1761000017355,
++        "functionClass": "water-detected",
++        "type": "category",
++        "schedulable": false,
++        "values": [
++          {
++            "id": "887be998-3db0-47d1-ba25-f67a44b1438a",
++            "createdTimestampMs": 1761000017434,
++            "updatedTimestampMs": 1761000017434,
++            "name": "alerting",
++            "deviceValues": [
++              {
++                "id": "3a4ed107-da0b-4788-b23f-675ca5eec5a0",
++                "createdTimestampMs": 1761000017455,
++                "updatedTimestampMs": 1761000017455,
++                "type": "attribute",
++                "key": "401",
++                "value": "1"
++              }
++            ],
++            "range": {}
++          },
++          {
++            "id": "0449f472-f93e-4aec-80ee-a92dec389861",
++            "createdTimestampMs": 1761000017392,
++            "updatedTimestampMs": 1761000017392,
++            "name": "normal",
++            "deviceValues": [
++              {
++                "id": "e9766e4d-6513-42ac-9b7e-a581de78199a",
++                "createdTimestampMs": 1761000017419,
++                "updatedTimestampMs": 1761000017419,
++                "type": "attribute",
++                "key": "401",
++                "value": "0"
++              }
++            ],
++            "range": {}
++          }
++        ]
++      },
++      {
++        "id": "1b0981a6-0a17-4849-8c4f-7da31a4762b8",
++        "createdTimestampMs": 1761000017056,
++        "updatedTimestampMs": 1761000017056,
++        "functionClass": "humidity-high-threshold",
++        "type": "numeric",
++        "schedulable": false,
++        "values": [
++          {
++            "id": "5637246b-5eb6-407e-8c82-e237eea1a7c9",
++            "createdTimestampMs": 1761000017075,
++            "updatedTimestampMs": 1761000017075,
++            "name": "humidity-high-threshold",
++            "deviceValues": [
++              {
++                "id": "772c8402-edfa-4552-b23f-7706bcb2e51d",
++                "createdTimestampMs": 1761000017095,
++                "updatedTimestampMs": 1761000017095,
++                "type": "attribute",
++                "key": "202"
++              }
++            ],
++            "range": {
++              "min": 0,
++              "max": 100,
++              "step": 1
++            }
++          }
++        ]
++      },
++      {
++        "id": "2f7d3fcf-8522-4796-9586-8e8b1c086a29",
++        "createdTimestampMs": 1761000017303,
++        "updatedTimestampMs": 1761000017303,
++        "functionClass": "alert-attribute-resend-interval",
++        "type": "numeric",
++        "schedulable": false,
++        "values": [
++          {
++            "id": "d55f36c3-a8c1-4e6c-bf12-5c0093ab60dc",
++            "createdTimestampMs": 1761000017323,
++            "updatedTimestampMs": 1761000017323,
++            "name": "alert-attribute-resend-interval",
++            "deviceValues": [
++              {
++                "id": "0b9adeee-0507-4569-8828-8100cb219dc6",
++                "createdTimestampMs": 1761000017341,
++                "updatedTimestampMs": 1761000017341,
++                "type": "attribute",
++                "key": "205"
++              }
++            ],
++            "range": {
++              "min": 0,
++              "max": 240,
++              "step": 1
++            }
++          }
++        ]
++      },
++      {
++        "id": "b728c9f8-1521-4a08-9334-8b141ff8a949",
++        "createdTimestampMs": 1761000016493,
++        "updatedTimestampMs": 1761000016493,
++        "functionClass": "buzz-pattern",
++        "type": "category",
++        "schedulable": false,
++        "values": [
++          {
++            "id": "c3cf2430-c7fc-44e3-b04c-7894f450d896",
++            "createdTimestampMs": 1761000016844,
++            "updatedTimestampMs": 1761000016844,
++            "name": "preset-3",
++            "deviceValues": [
++              {
++                "id": "67c65a9d-6512-4fc8-a26d-2db0314a7fb2",
++                "createdTimestampMs": 1761000016864,
++                "updatedTimestampMs": 1761000016864,
++                "type": "attribute",
++                "key": "1",
++                "value": "3"
++              }
++            ],
++            "range": {}
++          },
++          {
++            "id": "6e372161-c52d-4e37-911d-9bd514b7cf9d",
++            "createdTimestampMs": 1761000016812,
++            "updatedTimestampMs": 1761000016812,
++            "name": "preset-2",
++            "deviceValues": [
++              {
++                "id": "6cfba4e0-b68f-469f-bcc0-d90eaedd444c",
++                "createdTimestampMs": 1761000016831,
++                "updatedTimestampMs": 1761000016831,
++                "type": "attribute",
++                "key": "1",
++                "value": "2"
++              }
++            ],
++            "range": {}
++          },
++          {
++            "id": "3818c641-164b-4255-8191-2cd12314314b",
++            "createdTimestampMs": 1761000016877,
++            "updatedTimestampMs": 1761000016877,
++            "name": "silent",
++            "deviceValues": [
++              {
++                "id": "1840e10e-7d8c-409a-8e12-e3eadac02611",
++                "createdTimestampMs": 1761000016896,
++                "updatedTimestampMs": 1761000016896,
++                "type": "attribute",
++                "key": "1",
++                "value": "4"
++              }
++            ],
++            "range": {}
++          },
++          {
++            "id": "4e7181aa-5dce-43df-8f0f-850b31c07278",
++            "createdTimestampMs": 1761000016603,
++            "updatedTimestampMs": 1761000016603,
++            "name": "custom",
++            "deviceValues": [
++              {
++                "id": "24af4310-1089-4991-ae2f-4d11c47505a2",
++                "createdTimestampMs": 1761000016703,
++                "updatedTimestampMs": 1761000016703,
++                "type": "attribute",
++                "key": "1",
++                "value": "0"
++              }
++            ],
++            "range": {}
++          },
++          {
++            "id": "1cba6cb3-2174-4d74-ac8b-5570a428bc2d",
++            "createdTimestampMs": 1761000016777,
++            "updatedTimestampMs": 1761000016777,
++            "name": "preset-1",
++            "deviceValues": [
++              {
++                "id": "12ee0c89-0508-4973-8814-71d5a8f887e7",
++                "createdTimestampMs": 1761000016798,
++                "updatedTimestampMs": 1761000016798,
++                "type": "attribute",
++                "key": "1",
++                "value": "1"
++              }
++            ],
++            "range": {}
++          }
++        ]
++      },
++      {
++        "id": "f14bac7a-58e7-4d17-abad-68df2507eb65",
++        "createdTimestampMs": 1761000017669,
++        "updatedTimestampMs": 1761000017669,
++        "functionClass": "battery-level",
++        "type": "numeric",
++        "schedulable": false,
++        "values": [
++          {
++            "id": "807723ee-b7d7-4f44-bb4d-276c1b095ee0",
++            "createdTimestampMs": 1761000017713,
++            "updatedTimestampMs": 1761000017713,
++            "name": "battery-level",
++            "deviceValues": [
++              {
++                "id": "8a6ed365-c039-4d35-b3d7-3bb51b3c7fec",
++                "createdTimestampMs": 1761000017735,
++                "updatedTimestampMs": 1761000017735,
++                "type": "attribute",
++                "key": "65079"
++              }
++            ],
++            "range": {
++              "min": 0,
++              "max": 100,
++              "step": 1
++            }
++          }
++        ]
++      },
++      {
++        "id": "6e9419f1-98cf-4b04-b4f8-9c16e3faa91d",
++        "createdTimestampMs": 1761000017574,
++        "updatedTimestampMs": 1761000017574,
++        "functionClass": "humidity-alert",
++        "type": "category",
++        "schedulable": false,
++        "values": [
++          {
++            "id": "3dc33984-ac41-4de6-ae0c-244da36126c1",
++            "createdTimestampMs": 1761000017598,
++            "updatedTimestampMs": 1761000017598,
++            "name": "normal",
++            "deviceValues": [
++              {
++                "id": "b406cc24-3166-436f-8b04-90f51bd014bb",
++                "createdTimestampMs": 1761000017620,
++                "updatedTimestampMs": 1761000017620,
++                "type": "attribute",
++                "key": "403",
++                "value": "0"
++              }
++            ],
++            "range": {}
++          },
++          {
++            "id": "5a9aa880-3289-4892-8c93-c0fc2f14ff66",
++            "createdTimestampMs": 1761000017634,
++            "updatedTimestampMs": 1761000017634,
++            "name": "alerting",
++            "deviceValues": [
++              {
++                "id": "fc0c3880-e24d-4a45-b487-11b179d116e9",
++                "createdTimestampMs": 1761000017655,
++                "updatedTimestampMs": 1761000017655,
++                "type": "attribute",
++                "key": "403",
++                "value": "1"
++              }
++            ],
++            "range": {}
++          }
++        ]
++      },
++      {
++        "id": "376b8912-292c-4ea2-9db3-4fd3bf5170e8",
++        "createdTimestampMs": 1761000017167,
++        "updatedTimestampMs": 1761000017167,
++        "functionClass": "humidity-detection-enabled",
++        "type": "category",
++        "schedulable": false,
++        "values": [
++          {
++            "id": "8405a1e1-ef51-4c15-9cb0-76c568dacee0",
++            "createdTimestampMs": 1761000017268,
++            "updatedTimestampMs": 1761000017268,
++            "name": "on",
++            "deviceValues": [
++              {
++                "id": "9f8fc43c-dcaf-4e3c-addf-594ec86c15a0",
++                "createdTimestampMs": 1761000017289,
++                "updatedTimestampMs": 1761000017289,
++                "type": "attribute",
++                "key": "204",
++                "value": "1"
++              }
++            ],
++            "range": {}
++          },
++          {
++            "id": "e05c0186-d8b9-4c27-9a6a-69bfe5586171",
++            "createdTimestampMs": 1761000017188,
++            "updatedTimestampMs": 1761000017188,
++            "name": "off",
++            "deviceValues": [
++              {
++                "id": "322be60b-e093-42f9-b00f-41bc4386b370",
++                "createdTimestampMs": 1761000017234,
++                "updatedTimestampMs": 1761000017234,
++                "type": "attribute",
++                "key": "204",
++                "value": "0"
++              }
++            ],
++            "range": {}
++          }
++        ]
++      },
++      {
++        "id": "197ce8ca-f089-4537-8f61-3269c9680830",
++        "createdTimestampMs": 1761000017003,
++        "updatedTimestampMs": 1761000017003,
++        "functionClass": "temperature",
++        "functionInstance": "cold-threshold",
++        "type": "numeric",
++        "schedulable": false,
++        "values": [
++          {
++            "id": "b84d3c47-b3f3-4d69-b9de-35e612b43898",
++            "createdTimestampMs": 1761000017022,
++            "updatedTimestampMs": 1761000017022,
++            "name": "cold-threshold",
++            "deviceValues": [
++              {
++                "id": "e5ba4d48-5e61-417e-8ff7-0c6d5087ef9e",
++                "createdTimestampMs": 1761000017040,
++                "updatedTimestampMs": 1761000017040,
++                "type": "attribute",
++                "key": "200"
++              }
++            ],
++            "range": {
++              "min": 0,
++              "max": 40.5,
++              "step": 0.5
++            }
++          }
++        ]
++      },
++      {
++        "id": "2381edc4-c5b9-44a3-bd92-1eb388c0f71a",
++        "createdTimestampMs": 1761000016909,
++        "updatedTimestampMs": 1761000016909,
++        "functionClass": "silence-alarm",
++        "type": "category",
++        "schedulable": false,
++        "values": [
++          {
++            "id": "52eaafaf-3854-4d5a-847a-63d2946abd75",
++            "createdTimestampMs": 1761000016959,
++            "updatedTimestampMs": 1761000016959,
++            "name": "silence",
++            "deviceValues": [
++              {
++                "id": "17621f06-cd3c-4407-af03-be0a52e19a1d",
++                "createdTimestampMs": 1761000016977,
++                "updatedTimestampMs": 1761000016977,
++                "type": "attribute",
++                "key": "2",
++                "value": "1"
++              }
++            ],
++            "range": {}
++          },
++          {
++            "id": "2fd21eb5-8e9c-42e0-bfe3-352a254a5e4e",
++            "createdTimestampMs": 1761000016927,
++            "updatedTimestampMs": 1761000016927,
++            "name": "not-silenced",
++            "deviceValues": [
++              {
++                "id": "334b4662-dbef-4583-8e74-8d78a7418306",
++                "createdTimestampMs": 1761000016946,
++                "updatedTimestampMs": 1761000016946,
++                "type": "attribute",
++                "key": "2",
++                "value": "0"
++              }
++            ],
++            "range": {}
++          }
++        ]
++      }
++    ],
++    "states": [
++      {
++        "functionClass": "humidity-low-threshold",
++        "value": 0,
++        "lastUpdateTime": 0,
++        "functionInstance": null
++      },
++      {
++        "functionClass": "temperature-alert",
++        "value": "normal",
++        "lastUpdateTime": 0,
++        "functionInstance": null
++      },
++      {
++        "functionClass": "water-detected",
++        "value": "normal",
++        "lastUpdateTime": 0,
++        "functionInstance": null
++      },
++      {
++        "functionClass": "humidity-high-threshold",
++        "value": 85,
++        "lastUpdateTime": 0,
++        "functionInstance": null
++      },
++      {
++        "functionClass": "alert-attribute-resend-interval",
++        "value": 10,
++        "lastUpdateTime": 0,
++        "functionInstance": null
++      },
++      {
++        "functionClass": "buzz-pattern",
++        "value": "preset-2",
++        "lastUpdateTime": 0,
++        "functionInstance": null
++      },
++      {
++        "functionClass": "battery-level",
++        "value": 100,
++        "lastUpdateTime": 0,
++        "functionInstance": null
++      },
++      {
++        "functionClass": "humidity-alert",
++        "value": "normal",
++        "lastUpdateTime": 0,
++        "functionInstance": null
++      },
++      {
++        "functionClass": "humidity-detection-enabled",
++        "value": "on",
++        "lastUpdateTime": 0,
++        "functionInstance": null
++      },
++      {
++        "functionClass": "temperature",
++        "value": 4.5,
++        "lastUpdateTime": 0,
++        "functionInstance": "cold-threshold"
++      },
++      {
++        "functionClass": "silence-alarm",
++        "value": "not-silenced",
++        "lastUpdateTime": 0,
++        "functionInstance": null
++      },
++      {
++        "functionClass": "wifi-ssid",
++        "value": "8b693b60-b35b-445c-9781-f0873ad78a36",
++        "lastUpdateTime": 0,
++        "functionInstance": null
++      },
++      {
++        "functionClass": "wifi-rssi",
++        "value": -39,
++        "lastUpdateTime": 0,
++        "functionInstance": null
++      },
++      {
++        "functionClass": "wifi-steady-state",
++        "value": "connected",
++        "lastUpdateTime": 0,
++        "functionInstance": null
++      },
++      {
++        "functionClass": "wifi-setup-state",
++        "value": "connected",
++        "lastUpdateTime": 0,
++        "functionInstance": null
++      },
++      {
++        "functionClass": "wifi-mac-address",
++        "value": "7b8dc6d3-8fdc-4384-924b-84e06667143f",
++        "lastUpdateTime": 0,
++        "functionInstance": null
++      },
++      {
++        "functionClass": "geo-coordinates",
++        "value": {
++          "geo-coordinates": {
++            "latitude": "0",
++            "longitude": "0"
++          }
++        },
++        "lastUpdateTime": 0,
++        "functionInstance": "system-device-location"
++      },
++      {
++        "functionClass": "scheduler-flags",
++        "value": 0,
++        "lastUpdateTime": 0,
++        "functionInstance": null
++      },
++      {
++        "functionClass": "available",
++        "value": true,
++        "lastUpdateTime": 0,
++        "functionInstance": null
++      },
++      {
++        "functionClass": "visible",
++        "value": true,
++        "lastUpdateTime": 0,
++        "functionInstance": null
++      },
++      {
++        "functionClass": "direct",
++        "value": true,
++        "lastUpdateTime": 0,
++        "functionInstance": null
++      },
++      {
++        "functionClass": "ble-mac-address",
++        "value": "0210aec1-7a07-4c74-96f5-3ea3df6658cf",
++        "lastUpdateTime": 0,
++        "functionInstance": null
++      }
++    ],
++    "children": [],
++    "manufacturerName": "Defiant",
++    "split": null,
++    "version_data": null
++  }
++]
+diff --git a/tests/v1/models/test_water_leak_sensor.py b/tests/v1/models/test_water_leak_sensor.py
+new file mode 100644
+index 0000000..ee2a6b6
+--- /dev/null
++++ b/tests/v1/models/test_water_leak_sensor.py
+@@ -0,0 +1,22 @@
++from aioafero.v1.models import DeviceInformation, ResourceTypes
++from aioafero.v1.models.water_leak_sensor import WaterLeakSensor, WaterLeakSensorPut
++
++
++def test_defaults():
++    dev = WaterLeakSensor(
++        _id="entity-1",
++        available=True,
++        device_information=DeviceInformation(),
++    )
++    assert dev.id == "entity-1"
++    assert dev.type == ResourceTypes.WATER_LEAK_SENSOR
++    assert dev.awake is False
++    assert dev.last_seen is None
++    assert dev.numbers == {}
++    assert dev.selects == {}
++
++
++def test_put_defaults():
++    put = WaterLeakSensorPut()
++    assert put.numbers == {}
++    assert put.selects == {}
+diff --git a/tests/v1/test___init__.py b/tests/v1/test___init__.py
+index 854d97f..1728c4d 100644
+--- a/tests/v1/test___init__.py
++++ b/tests/v1/test___init__.py
+@@ -28,6 +28,7 @@ from aioafero.v1.controllers.light import LightController
+ from aioafero.v1.controllers.lock import LockController
+ from aioafero.v1.controllers.switch import SwitchController
+ from aioafero.v1.controllers.valve import ValveController
++from aioafero.v1.controllers.water_leak_sensor import WaterLeakSensorController
+ 
+ from . import utils
+ 
+@@ -144,6 +145,10 @@ def test_valves(mocked_bridge):
+     assert isinstance(mocked_bridge.valves, ValveController)
+ 
+ 
++def test_water_leak_sensors(mocked_bridge):
++    assert isinstance(mocked_bridge.water_leak_sensors, WaterLeakSensorController)
++
++
+ def test_controllers(mocked_bridge):
+     mocked_bridge.blinds._initialized = False
+     mocked_bridge.blinds_gateways._initialized = False
+@@ -161,6 +166,7 @@ def test_controllers(mocked_bridge):
+     mocked_bridge.switches._initialized = False
+     mocked_bridge.thermostats._initialized = False
+     mocked_bridge.valves._initialized = True
++    mocked_bridge.water_leak_sensors._initialized = False
+     assert mocked_bridge.controllers == [mocked_bridge.locks, mocked_bridge.valves]
+     mocked_bridge.switches._initialized = True
+     assert mocked_bridge.controllers == [

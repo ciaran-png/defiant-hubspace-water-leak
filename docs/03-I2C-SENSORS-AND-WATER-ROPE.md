@@ -1,0 +1,188 @@
+# 03. The two I2C sensors and the water rope
+
+What the detector senses with, how the stock radio talks to each part, and the numbers a replacement needs.
+Evidence levels as in doc 01. Dates are December 2026.
+
+## 1. The bus
+
+| Item | Finding | Evidence |
+|---|---|---|
+| Lines | Module Pad 6 = SDA, Pad 7 = SCL | measured (clean decodes with a listen-only sniffer), then live |
+| Speed | About 94 kHz clock | measured |
+| Pull-ups | 4.69 kOhm from each line to the 3.3 V rail, on the board. They stay up with the radio in reset | measured |
+| Devices | Two: `0x0F` and `0x40` (7-bit). No third address ever appeared | measured |
+| Radio's rhythm | About one poll a second while awake. During an alarm, bursts 35 to 270 ms apart (median 136 ms; taken through a serial bridge that may have dropped bytes) | measured |
+| Vent ribbon out | `0x40` never answers. The radio keeps asking, 4 to 5 times a second, and gets NACK | measured |
+
+How it was found: Pads 6 and 7 are printed `TX1` and `RX1`, and were first treated as a serial line. A serial
+adapter on Pad 7 saw one stray byte a second, and a wall of `0xF0` at 921600 baud during an alarm. That is a
+clock, not data. A spare ESP32 with two plain inputs then decoded both lines as I2C ([`../tools/`](../tools/)).
+
+## 2. `0x0F`: Sensortek STK8321-class accelerometer (motion, tamper)
+
+Register `0x00` reads `0x23`, the chip id of the STK8321/STK8323 family (measured). The manual says shaking the
+detector wakes it; this chip's interrupt is the likely cause (derived).
+
+### What the radio writes at start
+
+Captured from a cell insertion. The radio reads each register, then writes it:
+
+| Order | Register | Read | Written | Our reading of the STK832x map |
+|---|---|---|---|---|
+| 1 | `0x16` | `00` | `07` | slope (any-motion) interrupt on, X, Y and Z |
+| 2 | `0x2A` | `02` | `04` | not verified |
+| 3 | `0x19` | `00` | `04` | slope interrupt routed to the `INT1` pin |
+| 4 | `0x21` | `00` | `07` | interrupt latched |
+| 5 | `0x28` | `14` | `FF` | slope threshold |
+| 6 | `0x11` | `00` | `74` | power mode; bits not verified |
+| 7 | `0x27` | `00` | `00` | not verified |
+| 8 | `0x21` | `07` | `87` | latch reset bit: clears a pending interrupt. Reads back `07` |
+
+Then it reads back: `0x09`=`00`, `0x0F`=`03`, `0x11`=`74`, `0x16`=`07`, `0x17`=`00`, `0x19`=`04`, `0x1A`=`00`,
+`0x20`=`05`, `0x21`=`07`, `0x2A`=`04`, `0x27`=`00`, `0x28`=`FF`, `0x3D`=`00`, `0x3E`=`00`. `0x0F`=`03` is the
++-2 g range. `0x20`=`05` is the interrupt pin's electrical setup (bits not verified).
+
+The right-hand column is a reading of the public register map, checked against the capture only where the
+capture can check it (the chip id, the order, the read-backs). Where `INT1` goes on the board is not traced.
+
+### What the takeover does
+
+| Step | Detail | Evidence |
+|---|---|---|
+| Set-up | Nine writes: `0x0F`=`03`, `0x16`=`07`, `0x2A`=`04`, `0x19`=`04`, `0x20`=`05`, `0x21`=`07`, `0x28`=threshold, `0x11`=`74`, then `0x21`=`87` last | live |
+| Differences from the radio | It writes `0x0F` and `0x20` outright (the radio only read them back) and skips `0x27`. The slope threshold is `0x28`, not the radio's `0xFF`: by the register map a lower value trips on a smaller movement | live |
+| Motion | Once a second, read `0x09` (interrupt status). Not zero = motion since the last read | live |
+| Clear | When `0x09` is not zero, write `0x21`=`87`. The interrupt is latched, so it has to be cleared before the next motion can show | live |
+
+Result, 12/11: the "Tamper" binary sensor in Home Assistant followed the board being moved across 15 motion
+events.
+
+Not verified: which bit of `0x09` is the slope interrupt (any set bit counts), the acceleration data registers,
+and how sensitive `0xFF` and `0x28` are in g.
+
+## 3. `0x40`: Sensylink CHT8315 (temperature and humidity)
+
+Register `0xFE` reads `0x5959` (Sensylink's maker id) and `0xFF` reads `0x8315` (measured). The chip sits at the
+end of the small flex ribbon behind the vent grille, plugged into `J4` (photo).
+
+### Registers seen
+
+All values are 16 bits, high byte first.
+
+| Register | Seen | Meaning | Evidence |
+|---|---|---|---|
+| `0x00` | `0x17A0` | temperature | measured + live |
+| `0x01` | `0x4BE9` | humidity | measured + live |
+| `0x02` | `0x0000` | not decoded | measured |
+| `0x03` | reads `0x0880`; the radio then writes `0x0821` | configuration. Bits not decoded | measured |
+| `0x04` | `0x0400` | not decoded | measured |
+| `0x05` | radio writes `0x7F00` | not decoded. In the temperature format it would be 127 °C, a high limit that never trips | derived |
+| `0x06` | radio writes `0x0480` | in the temperature format, 4.5 °C: the cloud's freeze threshold (doc 02 section 6) | derived |
+| `0x07`, `0x08` | radio writes `0x5F00`, `0x0000` | not decoded | measured |
+| `0xFE`, `0xFF` | `0x5959`, `0x8315` | maker id, part id | measured + live |
+
+### Formulas
+
+```text
+temperature (°C) = (signed 16-bit raw >> 3) x 0.03125
+humidity (%RH)   = (raw & 0x7FFF) / 32768 x 100
+```
+
+Worked from the capture: `0x17A0` >> 3 = 756, x 0.03125 = 23.6 °C (74.5 °F). `0x4BE9` = 19433, / 32768 = 59.3 %RH.
+
+The raw temperature is treated as signed before the shift, so a reading below 0 °C comes out negative. That
+path has not been tested: the bench never went below room temperature.
+
+### What the takeover does
+
+It reads the two ids, writes the radio's own `0x0821` to register `0x03`, then reads `0x00` and `0x01`. Whether
+the chip would keep converting without that write was not tested.
+
+Result, 12/11: hundreds of readings into Home Assistant, 22.6 to 23.7 °C (72.7 to 74.6 °F) and 41.7 to 53.3 %RH.
+**These are values the stock firmware never reports** (doc 02 section 3).
+
+Not done: a cross-check against a reference thermometer and hygrometer. The readings are plausible, not
+calibrated.
+
+## 4. The water rope
+
+The rope is not on the bus. It is an analog voltage on one solder tab of the 3.5 mm jack `J1`.
+
+### Which tab
+
+`J1` has six solder tabs. With the jack opening on the left (`../photos/closeup-j1-s1-q2.jpg`), call the three
+along the top a, b, c and the ones along the bottom d and f. (The point first lettered "e" turned out to be the
+button's 3.3 V terminal, not a jack tab.) **Pad f is the bottom tab between the button `S1` and the board's mounting screw.**
+
+Meter, 12/10, cell in, rope plugged in, radio asleep:
+
+| Tab | Braid damp, out of water | Rope tip in water |
+|---|---|---|
+| a | 3.05 V | 2.28 to 2.33 V |
+| b, c, d | 0.00 V | 0.00 V |
+| f | 0.91 V | 1.64 to 1.66 V |
+
+Water between the rope's two conductors pulls tab a down and tab f up by about the same amount (0.75 V each
+way). So the wet braid acts as a resistor between a line fed from the 3.3 V rail and the sense line (derived).
+Tab f is the one to read: it rises with water and rests near ground when the rope is dry. What holds it low
+was not traced: with the rope unplugged, pad f is open.
+
+### Calibration with the radio held in reset
+
+This is the takeover's operating condition: Pad 3 grounded, ESP32 ADC (GPIO34, 12 dB attenuation) through a
+1 kOhm series resistor to pad f, 12/11. Two rows are carried over from the 12/10 meter table above (radio
+asleep, not in reset) and are marked; they were not repeated in reset.
+
+| Rope state | Voltage at pad f | "Water" |
+|---|---|---|
+| Unplugged | Open circuit. The input floats and picks up 60 Hz mains hum on an unshielded jumper. Not a usable level | undefined |
+| Plug half way in | The plug bridges jack contacts and drags the 3.3 V rail down to about 1.72 V. Both I2C chips drop off the bus until the plug is fully in or out | fault |
+| Bone dry, fully seated (dry for 24 h or more) | 0.142 to 0.296 V, average 0.181 V | off |
+| Braid still damp from earlier dips | about 0.91 V (meter, 12/10, radio asleep) | off |
+| Tip dipped in water | 1.64 to 1.66 V (meter, 12/10, radio asleep) | on |
+| A length of rope under water in a cup | climbs over about 3 s (0.95, 2.37, 3.155 V), then flat at 3.155 V for 17 of 17 samples | on |
+| Lifted out again | falls back below 0.80 V | off |
+
+Two limits of the ESP32's ADC shape the ends of that table. Its floor at this setting is about 0.14 V (it read
+0.142 V with nothing connected on an earlier run), so "bone dry" is at or near zero. Its ceiling is about
+3.16 V, so "under water" is at or near the 3.3 V rail.
+
+### Thresholds
+
+| Setting | Value | Margin |
+|---|---|---|
+| Wet at or above | 1.30 V | 0.34 V under the lowest wet reading (1.64 V, tip only) |
+| Dry below | 1.15 V | 0.24 V over the highest dry reading (0.91 V, damp braid) |
+| Clear delay | 2 s | the level must stay dry for 2 s before "Water" turns off |
+
+The band between 1.15 and 1.30 V holds the last state. The delay is there because water takes about three
+seconds to climb the braid, and a level crossing the band slowly must not flip the sensor back and forth. The
+ESPHome config takes 20 samples a second and compares the peak of the last half second, four times a second.
+
+A damp braid is the case to watch. A rope that had been wet read about 0.9 V while drying and 0.18 V a day
+later. 0.9 V is close enough to the dry threshold that a rope lying somewhere damp may need its own numbers.
+Both thresholds are substitutions in the config.
+
+### Open on the rope
+
+- "Rope unplugged" cannot be reported: the open input floats. A weak pull-down on the ESP32 side might pin it
+  low. Not tried, and it could shift the levels above.
+- With the rope unplugged, hum peaks may cross the wet threshold. Run with the rope seated.
+- The underside floor contacts were not measured. Whether they share pad f is not known.
+- Chained ropes and long runs were not tested.
+- The pin the ESP32 reads with, GPIO34, is our choice for the DevKit. It has nothing to do with the
+  `GPIO[34]` line in the stock radio's boot text (doc 01 section 4); which radio pin reads the rope is not traced.
+
+## 5. Not on the bus
+
+| Part | Where | Status |
+|---|---|---|
+| Push button | `S1` pad B, tied to 3.3 V while pressed | measured by meter, not yet read by the ESP32 |
+| Status LED | Module Pad 4, active LOW | wake pattern logged, not yet driven by the ESP32 |
+| Buzzer | `Q2` (`1AM`, NPN), base fed from module Pad 5 through capacitor `C12` | mapped by meter; no sound yet from the ESP32 (doc 04 section 6) |
+
+## 6. What this adds up to
+
+Everything the detector senses is reachable on five points without the radio: two I2C pads, one jack tab, reset
+and ground. The 3.3 V rail, the pull-ups and both chips stay powered while the radio is held in reset (doc 01
+section 6). Doc 04 puts an ESP32 on those five points.
