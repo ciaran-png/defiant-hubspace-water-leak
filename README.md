@@ -203,3 +203,7 @@ Hardware teardown, I2C protocol decode (`CHT8315` at `0x40` and `STK8321`-class 
 Teardown, decoding, library controller and local takeover by Ciarán Trevino ([@ciaran-png](https://github.com/ciaran-png)).
 
 Cloud library support builds on [`aioafero`](https://github.com/Expl0dingBanana/aioafero) by Expl0dingBanana.
+
+## License
+
+Released under the [MIT License](LICENSE). Copyright (c) 2026 Ciarán Trevino. The patches under `library/` are for [`aioafero`](https://github.com/Expl0dingBanana/aioafero), which is MIT licensed as well.
