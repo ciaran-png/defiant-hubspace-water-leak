@@ -99,6 +99,19 @@ automation:
 Add a second alert for that entity going `unavailable`: with the stock radio gone, a dead ESP32 or a lost
 Wi-Fi link is otherwise a silent failure.
 
+### The soldered build, Thu 12/17/2026
+
+Same five connections, soldered, with a second DevKit V1 and one CR123A cell. Differences from the table above:
+
+- `RST` is taken from the small solder joint beside gold Pad 3, not from the pad. The gold pad was damaged by
+  the iron; these pads lift easily, so keep the heat short.
+- `RST` and the DevKit's `GND` both land on the battery minus tab of the empty cell bay.
+- Both chips, the rope and the water alert work. A rope in a cup of water read 1.26 to 1.41 V.
+
+**Open on this build:** the I2C status drops a chip for about a second now and then, and the status LED is lit
+green, as the photo of the open box shows. On the bench the LED stayed dark while the radio was held in reset.
+The radio may not be fully held through that joint. Not settled yet.
+
 ## 5. Lessons from getting there
 
 - **A dark board is the sign of success, not of a fault.** With Pad 3 grounded the detector shows nothing at

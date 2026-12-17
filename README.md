@@ -75,7 +75,7 @@ One package for the Defiant Wireless Battery-Operated Smart Water Leak Detector 
 - **Real continuous Temperature and Humidity, hidden by the stock cloud.** Although the detector carries a Sensylink `CHT8315` sensor (`0.03125 °C` resolution), the stock Hubspace cloud never reports actual temperature or humidity readings, only binary `normal` / `alerting` flags and threshold numbers. Reading `Pads 6` and `7` directly over ESPHome streams real-time `°C` / `°F` and `%RH` into Home Assistant.
 - **Local control with zero cloud, reversible by lifting one wire.** Grounding module `Pad 3` (`RST`) holds the flash-encrypted Leedarson `LA02301` (`ESP32-U4WDH`) radio off (`LED1` dark) while the board's always-on `3.33 V` supply keeps powering both I2C sensors and the 4 ft water-sensing divider. Nothing on the module is erased or reflashed.
 - **Hot-plug I2C setup.** A 1 Hz loop in [`esphome/swlz20bwb-takeover.yaml`](esphome/swlz20bwb-takeover.yaml) polls `0x0F` (`STK8321`-class accelerometer, chip ID `0x23`) and `0x40` (`CHT8315`, ID `0x5959` / `0x8315`), writes their operating registers whenever a battery goes in, and clears latched motion interrupts on `0x0F` automatically.
-- **4 ft water-sensing cable characterized across dry, damp and submerged states.** `J1 pad f` reads `0.14` to `0.30 V` (`0.181 V` average) with a bone-dry 4 ft braided cable seated, about `0.91 V` while residual moisture dries out of the braid, `1.64` to `1.66 V` on a tip dip, and `3.155 V` flat (at the ESP32 12 dB ADC ceiling) with the cable in a cup of water, leaving `0.24 V` dry margin and `0.34 V` wet margin around the `1.15 V` / `1.30 V` thresholds.
+- **4 ft water-sensing cable characterized across dry, damp and submerged states.** `J1 pad f` reads `0.14` to `0.30 V` (`0.181 V` average) with a bone-dry 4 ft braided cable seated, about `0.91 V` while residual moisture dries out of the braid, `1.64` to `1.66 V` on a tip dip, and `3.155 V` flat (at the ESP32 12 dB ADC ceiling) with the cable in a cup of water, leaving `0.24 V` dry margin and `0.34 V` wet margin around the `0.95 V` / `1.05 V` thresholds.
 - **Cloud library support built and tested.** [`library/water-leak-sensor.patch`](library/water-leak-sensor.patch) adds `WaterLeakSensorController` and a sleeping-device availability model (`available`, `awake`, `last_seen`) to [`aioafero`](https://github.com/Expl0dingBanana/aioafero), passing 1,075 tests at 100% statement coverage.
 
 ## Inside the detector
@@ -111,6 +111,17 @@ One package for the Defiant Wireless Battery-Operated Smart Water Leak Detector 
   </tr>
 </table>
 
+## The finished build
+
+<table>
+  <tr>
+    <td align="center" width="50%"><a href="photos/box-open.jpg"><img src="photos/box-open.jpg" width="400" alt="Open 3D-printed box: the detector's gray base with its board, one CR123A cell and the sensing cable plugged in, beside an ESP32 DevKit V1 joined by soldered wires"></a><br><sub><b>Open.</b> Detector on one side, ESP32 on the other.</sub></td>
+    <td align="center" width="50%"><a href="photos/box-closed.jpg"><img src="photos/box-closed.jpg" width="400" alt="The closed black box with vent slots in the lid, the white sensing cable and a USB cable leaving one side"></a><br><sub><b>Closed.</b> Sensing cable and USB leave the same side.</sub></td>
+  </tr>
+</table>
+
+Soldered and boxed on 17 December 2026. The print files are in [`enclosure/`](enclosure/).
+
 ## Local control
 
 Unlike the two-chip [EcoSmart RGBIC LED controller](https://github.com/ciaran-png/ecosmart-hubspace-rgbic), the `SWLZ20BWB` has no separate host MCU: the `LA02301` (`ESP32-U4WDH`) talks directly to the two I2C sensors on `Pads 6` and `7` and reads the passive analog water-rope divider from `J1`. Holding `Pad 3` (`RST`) tied to the battery minus (`-`) tab disables the stock radio while leaving the `3.33 V` regulator, the `4.69 kΩ` I2C pull-ups and the `J1` rope bias network powered. Full details are in [doc 03](docs/03-I2C-SENSORS-AND-WATER-ROPE.md) and [doc 04](docs/04-LOCAL-CONTROL-TAKEOVER.md).
@@ -126,10 +137,11 @@ Unlike the two-chip [EcoSmart RGBIC LED controller](https://github.com/ciaran-pn
 | Rope state | Voltage | `Water` binary sensor | Notes |
 |---|---|---|---|
 | Bone-dry 4 ft rope, fully seated | `0.142` to `0.296 V` (`0.181 V` avg) | `off` | Bench verified in reset (`12/11/2026`); settles at the ESP32 `0.142 V` ADC floor |
-| Damp braid drying after an earlier dip | about `0.91 V` | `off` | Metered with radio asleep (`12/10/2026`); stays below the `1.15 V` clear threshold |
-| Rope tip dipped in water | `1.64` to `1.66 V` | `on` (`>= 1.30 V`) | Metered with radio asleep (`12/10/2026`); Hubspace cloud logged `"Water detected"` on the same dip |
-| Rope submerged in a cup of water | `3.155 V` flat | `on` (`>= 1.30 V`) | Bench verified in reset (`12/11/2026`); wicks up over ~3 s to the `3.155 V` ESP32 ADC ceiling |
-| Rope unplugged (empty jack) | Floats on 60 Hz hum | Keep rope seated | `J1 pad f` is high-Z when unplugged and its peak filter can cross `1.30 V`; **never leave the 3.5 mm plug half-inserted** (bridges internal jack springs and pulls the `3.3 V` rail down to `~1.72 V`) |
+| Damp braid drying after an earlier dip | about `0.91 V` | `off` | Metered with radio asleep (`12/10/2026`); stays below the `0.95 V` clear threshold |
+| Rope in a cup of water, soldered build | `1.26` to `1.41 V` | `on` (`>= 1.05 V`) | Read live on the finished unit (`12/17/2026`), lower than the bench readings below, so the thresholds came down |
+| Rope tip dipped in water | `1.64` to `1.66 V` | `on` (`>= 1.05 V`) | Metered with radio asleep (`12/10/2026`); Hubspace cloud logged `"Water detected"` on the same dip |
+| Rope submerged in a cup of water | `3.155 V` flat | `on` (`>= 1.05 V`) | Bench verified in reset (`12/11/2026`); wicks up over ~3 s to the `3.155 V` ESP32 ADC ceiling |
+| Rope unplugged (empty jack) | Floats on 60 Hz hum | Keep rope seated | `J1 pad f` is high-Z when unplugged and its peak filter can cross `1.05 V`; **never leave the 3.5 mm plug half-inserted** (bridges internal jack springs and pulls the `3.3 V` rail down to `~1.72 V`) |
 
 ### Home Assistant entities
 
@@ -137,7 +149,7 @@ With the default `friendly_name: Defiant Leak Sensor` (which Home Assistant slug
 
 | Entity | Verification | What it does |
 |---|---|---|
-| `binary_sensor.defiant_leak_sensor_water` `"Water"` | Verified live | Moisture alert (`on` at `>= 1.30 V`, `off` below `1.15 V` with `2 s` hold) |
+| `binary_sensor.defiant_leak_sensor_water` `"Water"` | Verified live | Moisture alert (`on` at `>= 1.05 V`, `off` below `0.95 V` with `2 s` hold) |
 | `sensor.defiant_leak_sensor_temperature` `"Temperature"` | Verified live | Continuous room temperature from `CHT8315` (`0x40`, `0.03125 °C` steps) |
 | `sensor.defiant_leak_sensor_humidity` `"Humidity"` | Verified live | Continuous relative humidity from `CHT8315` (`0x40`, 15-bit `%RH`) |
 | `binary_sensor.defiant_leak_sensor_tamper` `"Tamper"` | Verified live | Any-motion slope interrupt from `STK8321` (`0x0F`, `5 s` hold, auto-cleared latch) |
@@ -181,6 +193,7 @@ Read [doc 04 section 8](docs/04-LOCAL-CONTROL-TAKEOVER.md) before replacing a sa
 - [`docs/03-I2C-SENSORS-AND-WATER-ROPE.md`](docs/03-I2C-SENSORS-AND-WATER-ROPE.md): `CHT8315` (`0x40`) and `STK8321` (`0x0F`) register maps, conversion formulas, and `J1` 4 ft water-cable voltage measurements.
 - [`docs/04-LOCAL-CONTROL-TAKEOVER.md`](docs/04-LOCAL-CONTROL-TAKEOVER.md): ESPHome wiring, power sequencing, hot-plug setup design, live bench results, differences from the raw bench YAML, and open items.
 - [`esphome/swlz20bwb-takeover.yaml`](esphome/swlz20bwb-takeover.yaml): standalone and remote-package ESPHome configuration.
+- [`enclosure/`](enclosure/): printable box for the detector and the ESP32 (STL).
 - [`library/`](library/): `aioafero` `WaterLeakSensorController` patch, scrubbed device dump (`version_data: null`), tests (100% coverage) and upstream PR draft.
 - [`tools/`](tools/): listen-only UART and I2C capture scripts used during reverse engineering.
 - [`photos/`](photos/): teardown macros, bench photo, plotted Home Assistant bench history and wiring map (QR/setup codes painted over, all metadata stripped).

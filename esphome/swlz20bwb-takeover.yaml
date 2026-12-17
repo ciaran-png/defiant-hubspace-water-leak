@@ -40,8 +40,8 @@ substitutions:
   water_adc_pin: GPIO34      # -> 1 kOhm -> J1 pad f (rope jack, bottom row, right-hand solder tab)
   # Rope thresholds, volts at J1 pad f with the radio in reset (docs/03 section 4): bone dry 0.14 to 0.30,
   # damp braid about 0.91, tip in water 1.64 to 1.66, rope under water 3.155.
-  water_wet_volts: "1.30"    # at or above: Water on
-  water_dry_volts: "1.15"    # below: Water off
+  water_wet_volts: "1.05"    # at or above: Water on
+  water_dry_volts: "0.95"    # below: Water off
   cht_read_seconds: "10"     # how often temperature and humidity go to Home Assistant
   # STK8321 slope (any-motion) threshold, register 0x28. The stock radio writes 0xFF. The bench ran 0x28, which
   # trips on a nudge of the housing. Lower = more sensitive.
