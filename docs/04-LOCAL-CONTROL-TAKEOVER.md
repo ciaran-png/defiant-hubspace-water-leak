@@ -90,6 +90,8 @@ automation:
       - platform: state
         entity_id: binary_sensor.defiant_leak_sensor_water
         to: "on"
+        for:
+          seconds: 10          # a real leak stays wet; a half-second noise spike does not
     action:
       - service: notify.notify            # your phone, a speaker, a siren
         data:
@@ -108,9 +110,11 @@ Same five connections, soldered, with a second DevKit V1 and one CR123A cell. Di
 - `RST` and the DevKit's `GND` both land on the battery minus tab of the empty cell bay.
 - Both chips, the rope and the water alert work. A rope in a cup of water read 1.26 to 1.41 V.
 
-**Open on this build:** the I2C status drops a chip for about a second now and then, and the status LED is lit
-green, as the photo of the open box shows. On the bench the LED stayed dark while the radio was held in reset.
-The radio may not be fully held through that joint. Not settled yet.
+**Seen on this build:** the status LED blinks green, which it did not do on the bench, so the stock radio may be
+running rather than held in reset. Water, temperature, humidity and motion all work anyway. Two quirks, cause not
+proven: a chip now and then misses a one-second poll and comes straight back, and the rope reading has single half-second
+spikes to about 1.1 V while dry, enough to flip "Water" on for about three seconds. A wet rope
+stays over the trigger the whole time, so the alert above waits for 10 seconds of wet.
 
 ## 5. Lessons from getting there
 
