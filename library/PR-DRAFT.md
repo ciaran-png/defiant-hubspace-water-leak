@@ -7,8 +7,10 @@
   device dump.
 - **Checks run locally:** `tox -e lint`, `tox -e audit` and `tox -e docs` pass; tests on Python 3.12, 3.13 and
   3.14 each ran 1,075 passed at 100 percent coverage (5,468 statements, 0 missed).
-- **Why it waits:** it bumps the version to 9.6.0, the same number the open PR #125 (color-sequence-v2) uses.
-  It goes up after #125 settles, rebased onto whichever version is then free.
+- **Why it waits:** it bumps the version to 9.6.0. PR #125 (color-sequence-v2) used the same number; it was
+  closed on December 15, 2026 and split into #126 and #127 (both merged, which added an unreleased
+  `Version 9.6.0` CHANGELOG section to `main`) and #128 (open). This one goes up after #128 settles, rebased
+  onto `main` with its entry folded into that section or moved to whichever version is then free.
 
 ---
 
@@ -115,9 +117,9 @@ Quality gate, all passing:
 
 Version bumped to 9.6.0 with a CHANGELOG entry. The controllers index and a new controller page were added.
 
-**Version collision:** #125 (color-sequence-v2) also adds a `Version 9.6.0` CHANGELOG section and bumps
-`pyproject.toml` to 9.6.0. Whichever merges second will need a rebase that folds both entries into one 9.6.0
-section, or moves to 9.7.0. Happy to follow whichever you prefer.
+**Version:** `main` already has an unreleased `Version 9.6.0` CHANGELOG section from #126 and #127. This
+entry can fold into that section, or move to 9.7.0 if 9.6.0 has shipped by then. Happy to follow whichever you
+prefer.
 
 ### Open questions for the maintainer
 

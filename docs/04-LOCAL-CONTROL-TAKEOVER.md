@@ -190,4 +190,4 @@ The file in `../esphome/` is the bench build with four changes. It passes `espho
    recovers from a cell swap by itself.
 4. Open: buzzer (a soldered lead and a sweep), button and LED through the ESP32.
 5. Open: "rope unplugged" detection, the floor contacts, a reference check of temperature and humidity.
-6. Open: the `aioafero` pull request, sequenced behind PR #125 (`../library/`).
+6. Open: the `aioafero` pull request, not opened yet; it waits for PR #128, the last open piece of the split of PR #125 (`../library/`).
