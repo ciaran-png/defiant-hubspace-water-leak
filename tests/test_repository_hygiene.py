@@ -6,15 +6,18 @@ is, on temporary trees. Text that the audit rejects (addresses, ids, codes,
 paths) is put together at run time, so this file stays clean.
 """
 
+import base64
 import contextlib
 import importlib.util
 import io
 import pathlib
+import re
 import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 AUDIT_PATH = ROOT / "scripts" / "audit_no_secrets.py"
+CONFIG_PATH = ROOT / "esphome" / "swlz20bwb-takeover.yaml"
 
 SPEC = importlib.util.spec_from_file_location("audit_no_secrets", AUDIT_PATH)
 assert SPEC is not None
@@ -165,6 +168,34 @@ class HubspaceSettingsTest(unittest.TestCase):
             "captures/boot.log: forbidden file extension '.log'",
             "esphome/secrets.yaml: forbidden file name containing 'secret'",
         ]
+
+
+class ExampleSecretsTest(unittest.TestCase):
+    """The placeholder secrets that the ESPHome config is validated with."""
+
+    def example(self) -> dict[str, str]:
+        """Return the names and values of the example secrets file."""
+        path = CONFIG_PATH.with_name(audit.SECRETS_EXAMPLE_NAME)
+        text = path.read_text(encoding="utf-8")
+        return dict(re.findall(r'(?m)^(\w+): "([^"]*)"$', text))
+
+    def test_example_has_every_secret_of_the_config_and_no_other(self) -> None:
+        """Each !secret name in the config has a placeholder in the example."""
+        config = CONFIG_PATH.read_text(encoding="utf-8")
+        wanted = set(re.findall(r"!secret\s+(\w+)", config))
+        assert wanted, "the config reads no secrets"
+        assert set(self.example()) == wanted
+
+    def test_example_values_are_placeholders(self) -> None:
+        """The example holds the published placeholder values, not credentials."""
+        example = self.example()
+        key = example.pop("api_encryption_key")
+        assert base64.b64decode(key) == bytes(range(32))
+        assert example == {
+            "wifi_ssid": "YourWiFiName",
+            "wifi_password": "your-wifi-password",
+            "ota_password": "change-me-ota-password",
+        }
 
 
 if __name__ == "__main__":

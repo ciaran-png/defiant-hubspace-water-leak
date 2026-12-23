@@ -11,6 +11,7 @@
 *capture*/
 session.json
 *secret*
+!esphome/secrets.example.yaml
 !scripts/audit_no_secrets.py
 .esphome/
 .DS_Store

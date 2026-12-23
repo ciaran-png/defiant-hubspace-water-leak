@@ -52,7 +52,7 @@ You need any plain ESP32 dev board (powered over USB), one `1 kΩ` resistor (plu
      leak: github://ciaran-png/defiant-hubspace-water-leak/esphome/swlz20bwb-takeover.yaml@main
    ```
 
-   Put `wifi_ssid`, `wifi_password`, `api_encryption_key` and `ota_password` in your ESPHome `secrets.yaml`. If `I2C bus status` stays on `waiting`, your `Pad 6` and `Pad 7` leads may be reversed; swap `i2c_sda_pin` and `i2c_scl_pin` under `substitutions:` without moving the clips.
+   Put `wifi_ssid`, `wifi_password`, `api_encryption_key` and `ota_password` in your ESPHome `secrets.yaml` ([example](esphome/secrets.example.yaml)). If `I2C bus status` stays on `waiting`, your `Pad 6` and `Pad 7` leads may be reversed; swap `i2c_sda_pin` and `i2c_scl_pin` under `substitutions:` without moving the clips.
 3. Plug the ESP32 into USB and flash it once (later updates go over Wi-Fi), then pop one `CR123A` cell into either battery bay. Within one second the hot-plug loop detects and configures both I2C chips (`STK(0x0F)=ONLINE | CHT(0x40)=ONLINE`) with no manual reset needed.
 4. Home Assistant discovers the sensor automatically under **Settings > Devices & services > Discovered**; click **Add**:
 
@@ -68,7 +68,7 @@ One package for the Defiant Wireless Battery-Operated Smart Water Leak Detector 
 > account data, LAN addresses or image metadata. Every photo has its QR code and setup code painted over and all
 > EXIF/XMP/PNG metadata stripped. All findings come from the owner's own hardware and own account.
 > `scripts/audit_no_secrets.py` checks every file in the repository against generic patterns and against a
-> private-values file kept outside the tree.
+> private-values file kept outside the tree. It runs on every push, with its tests and an `esphome config` check.
 
 ## Highlights
 
@@ -194,7 +194,7 @@ Read [doc 04 section 8](docs/04-LOCAL-CONTROL-TAKEOVER.md) before replacing a sa
 - [`docs/02-CLOUD-ATTRIBUTES.md`](docs/02-CLOUD-ATTRIBUTES.md): Hubspace `water-leak-sensor` attribute map, deep-sleep availability behavior, and freeze-threshold correlation.
 - [`docs/03-I2C-SENSORS-AND-WATER-ROPE.md`](docs/03-I2C-SENSORS-AND-WATER-ROPE.md): `CHT8315` (`0x40`) and `STK8321` (`0x0F`) register maps, conversion formulas, and `J1` 4 ft water-cable voltage measurements.
 - [`docs/04-LOCAL-CONTROL-TAKEOVER.md`](docs/04-LOCAL-CONTROL-TAKEOVER.md): ESPHome wiring, power sequencing, hot-plug setup design, live bench results, differences from the raw bench YAML, and open items.
-- [`esphome/swlz20bwb-takeover.yaml`](esphome/swlz20bwb-takeover.yaml): standalone and remote-package ESPHome configuration.
+- [`esphome/swlz20bwb-takeover.yaml`](esphome/swlz20bwb-takeover.yaml): standalone and remote-package ESPHome configuration, with placeholder secrets in [`esphome/secrets.example.yaml`](esphome/secrets.example.yaml).
 - [`enclosure/`](enclosure/): printable box for the detector and the ESP32 (STL).
 - [`library/`](library/): `aioafero` `WaterLeakSensorController` patch, scrubbed device dump (`version_data: null`), tests (100% coverage) and upstream PR draft.
 - [`tools/`](tools/): listen-only UART and I2C capture scripts used for this work.
