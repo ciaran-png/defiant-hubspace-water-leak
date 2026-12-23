@@ -166,8 +166,9 @@ through the sounder. The config turns the output off at boot for that reason.
 
 ## 7. The published config against the bench build
 
-The file in `../esphome/` is the bench build with four changes. It passes `esphome config` and
-`esphome compile` under ESPHome 2026.10.0 (12/12/2026). It has not itself been flashed.
+The file in `../esphome/` is the bench build with the changes below. It passes `esphome config` and
+`esphome compile` under ESPHome 2026.10.0 (12/22/2026). It has not itself been flashed.
+The last row was added after the soldered build and has not been run on any unit.
 
 | Change | Bench build | Published file |
 |---|---|---|
@@ -175,6 +176,7 @@ The file in `../esphome/` is the bench build with four changes. It passes `espho
 | "Water" clear delay | none | `delayed_off: 2s` |
 | Reporting rate | rope level four times a second; chip read and sent every 3 s | rope level on a 50 mV change or every 30 s; chip read every second, sent every 10 s. The detection path (ADC, peak filter, thresholds) is unchanged |
 | Entities and names | button, LED, buzzer enabled; bench device name | those four entities disabled by default; device name `defiant-leak-sensor` |
+| Chip set-up | a chip counted as online as soon as it answered | online only when its id reads back (`0x23`; `0x5959` and `0x8315`) and every set-up write is acknowledged; a warning is logged if not |
 
 ## 8. What you give up
 
@@ -204,5 +206,6 @@ The file in `../esphome/` is the bench build with four changes. It passes `espho
 3. Done and verified: ESPHome reads temperature, humidity, motion and water with the radio held in reset, and
    recovers from a cell swap by itself.
 4. Open: buzzer (a soldered lead and a sweep), button and LED through the ESP32.
-5. Open: "rope unplugged" detection, the floor contacts, a reference check of temperature and humidity.
-6. Open: the `aioafero` pull request, not opened yet; it waits for PR #128, the last open piece of the split of PR #125 (`../library/`).
+5. Open: a run on the unit of what was added after the soldered build (section 7): the chip set-up checks.
+6. Open: "rope unplugged" detection, the floor contacts, a reference check of temperature and humidity.
+7. Open: the `aioafero` pull request, not opened yet; it waits for PR #128, the last open piece of the split of PR #125 (`../library/`).

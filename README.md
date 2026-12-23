@@ -212,7 +212,7 @@ The detector runs off `3.0 V` lithium `CR123A` cells (zero mains voltage), while
 
 ## Status
 
-Hardware teardown, I2C protocol decode (`CHT8315` at `0x40` and `STK8321`-class IMU at `0x0F`), 4 ft water-rope analog calibration (`J1 pad f`), `aioafero` `WaterLeakSensorController` patch (1,075 tests, 100% coverage), and wired ESPHome local takeover into Home Assistant verified on live hardware, December 2026. The published [`esphome/swlz20bwb-takeover.yaml`](esphome/swlz20bwb-takeover.yaml) validates and compiles cleanly under ESPHome 2026.10.0 and folds in four small cleanups over the raw bench YAML (throttled `Water level` reporting, `delayed_off: 2s` on `Water`, `disabled_by_default` on optional unverified entities, and canonical `GPIO21`/`GPIO22` pin defaults; see [doc 04 section 7](docs/04-LOCAL-CONTROL-TAKEOVER.md)).
+Hardware teardown, I2C protocol decode (`CHT8315` at `0x40` and `STK8321`-class IMU at `0x0F`), 4 ft water-rope analog calibration (`J1 pad f`), `aioafero` `WaterLeakSensorController` patch (1,075 tests, 100% coverage), and wired ESPHome local takeover into Home Assistant verified on live hardware, December 2026. The published [`esphome/swlz20bwb-takeover.yaml`](esphome/swlz20bwb-takeover.yaml) validates and compiles cleanly under ESPHome 2026.10.0 and folds in four small cleanups over the raw bench YAML (throttled `Water level` reporting, `delayed_off: 2s` on `Water`, `disabled_by_default` on optional unverified entities, and canonical `GPIO21`/`GPIO22` pin defaults; see [doc 04 section 7](docs/04-LOCAL-CONTROL-TAKEOVER.md)). Added after the soldered build and not yet run on any unit: the id and write checks at chip set-up.
 
 ## Trademarks
 

@@ -50,6 +50,7 @@ capture can check it (the chip id, the order, the read-backs). Where `INT1` goes
 | Step | Detail | Evidence |
 |---|---|---|
 | Set-up | Nine writes: `0x0F`=`03`, `0x16`=`07`, `0x2A`=`04`, `0x19`=`04`, `0x20`=`05`, `0x21`=`07`, `0x28`=threshold, `0x11`=`74`, then `0x21`=`87` last | live |
+| Online check | The chip counts as online only when `0x00` reads `0x23` and all nine writes are acknowledged. If not, a warning is logged and the set-up is tried again a second later | added after the soldered build, not run on a unit |
 | Differences from the radio | It writes `0x0F` and `0x20` outright (the radio only read them back) and skips `0x27`. The slope threshold is `0x28`, not the radio's `0xFF`: by the register map a lower value trips on a smaller movement | live |
 | Motion | Once a second, read `0x09` (interrupt status). Not zero = motion since the last read | live |
 | Clear | When `0x09` is not zero, write `0x21`=`87`. The interrupt is latched, so it has to be cleared before the next motion can show | live |
@@ -96,7 +97,9 @@ path has not been tested: the bench never went below room temperature.
 ### What the takeover does
 
 It reads the two ids, writes the radio's own `0x0821` to register `0x03`, then reads `0x00` and `0x01`. Whether
-the chip would keep converting without that write was not tested.
+the chip would keep converting without that write was not tested. The published config goes on to the readings
+only when the ids read `0x5959` and `0x8315` and the write is acknowledged (added after the soldered build, not
+run on a unit).
 
 Result, 12/11: hundreds of readings into Home Assistant, 22.6 to 23.7 °C (72.7 to 74.6 °F) and 41.7 to 53.3 %RH.
 **These are values the stock firmware never reports** (doc 02 section 3).
