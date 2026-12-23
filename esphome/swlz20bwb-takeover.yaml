@@ -7,8 +7,8 @@
 # Mapped by meter and logger but NOT verified end to end, so their entities start disabled in Home Assistant:
 # the push button, the status LED, the buzzer (held probes on Q2 and on Pad 5 made no sound; see docs/04).
 # This published file differs from the bench build (docs/04 section 7); it validates and compiles but has not itself
-# been flashed. Added after the soldered build and NOT yet run on any unit: the id and write checks at chip set-up
-# and the "Sensor fault" entity.
+# been flashed. Added after the soldered build and NOT yet run on any unit: the id and write checks at chip set-up,
+# the "Sensor fault" entity and the 5 s on-delay of "Water".
 #
 # Also available locally: temperature and humidity readings.
 #
@@ -43,6 +43,9 @@ substitutions:
   # damp braid about 0.91, tip in water 1.64 to 1.66, rope under water 3.155.
   water_wet_volts: "1.05"    # at or above: Water on
   water_dry_volts: "0.95"    # below: Water off
+  # The reading must stay wet this long before Water turns on. The soldered build showed half-second spikes to
+  # about 1.1 V on a dry rope (docs/04 section 4); a wet rope stays over the threshold.
+  water_on_seconds: "5"
   cht_read_seconds: "10"     # how often temperature and humidity go to Home Assistant
   # "Sensor fault" turns on when a chip has not answered for this many seconds in a row. One missed poll, which
   # the soldered build shows now and then, is over in a second and does not count.
@@ -167,8 +170,10 @@ binary_sensor:
   - platform: status
     name: "Status"
 
-  # Wet at or above water_wet_volts, dry below water_dry_volts. delayed_off: water climbing the braid takes about
-  # three seconds to settle, and the reading must stay dry for 2 s before "Water" clears, so it never chatters.
+  # Wet at or above water_wet_volts, dry below water_dry_volts. delayed_on: the reading must stay wet for
+  # water_on_seconds before "Water" turns on, so a short spike on a dry rope does not. delayed_off: water climbing
+  # the braid takes about three seconds to settle, and the reading must stay dry for 2 s before "Water" clears,
+  # so it never chatters.
   - platform: analog_threshold
     id: water
     name: "Water"
@@ -178,6 +183,7 @@ binary_sensor:
       upper: ${water_wet_volts}
       lower: ${water_dry_volts}
     filters:
+      - delayed_on: ${water_on_seconds}s
       - delayed_off: 2s
 
   # STK8321 at 0x0F: on when the interrupt status register 0x09 is not zero. Held 5 s after the last motion.

@@ -156,15 +156,18 @@ Two limits of the ESP32's ADC shape the ends of that table. Its floor at this se
 |---|---|---|
 | Wet at or above | 1.05 V | 0.21 V under the lowest wet reading (1.26 V, soldered build, 12/17/2026) |
 | Dry below | 0.95 V | 0.04 V over the highest dry reading (0.91 V, damp braid) |
+| Wet delay | 5 s | the level must stay wet for 5 s before "Water" turns on (added after the soldered build, not run on a unit) |
 | Clear delay | 2 s | the level must stay dry for 2 s before "Water" turns off |
 
 Until 12/17/2026 these were 1.30 and 1.15 V. A rope in a cup of water on the soldered build read only 1.26 to
 1.41 V, so a small leak could have gone unseen. The cost is that a braid still damp from a leak may take longer
 to clear.
 
-The band between 0.95 and 1.05 V holds the last state. The delay is there because water takes about three
+The band between 0.95 and 1.05 V holds the last state. The clear delay is there because water takes about three
 seconds to climb the braid, and a level crossing the band slowly must not flip the sensor back and forth. The
-ESPHome config takes 20 samples a second and compares the peak of the last half second, four times a second.
+wet delay is there for the soldered build, where a dry rope showed single half-second spikes to about 1.1 V
+(doc 04 section 4); it also means a leak shows 5 s later. The ESPHome config takes 20 samples a second and
+compares the peak of the last half second, four times a second.
 
 A damp braid is the case to watch. A rope that had been wet read about 0.9 V while drying and 0.18 V a day
 later. 0.9 V is close enough to the dry threshold that a rope lying somewhere damp may need its own numbers.

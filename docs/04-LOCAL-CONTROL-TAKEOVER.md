@@ -131,7 +131,9 @@ Same five connections, soldered, with a second DevKit V1 and one CR123A cell. Di
 running rather than held in reset. Water, temperature, humidity and motion all work anyway. Two quirks, cause not
 proven: a chip now and then misses a one-second poll and comes straight back, and the rope reading has single half-second
 spikes to about 1.1 V while dry, enough to flip "Water" on for about three seconds. A wet rope
-stays over the trigger the whole time, so the alert above waits for 10 seconds of wet.
+stays over the trigger the whole time, so the alert above waits for 10 seconds of wet. The published config
+now also keeps "Water" off until the reading has been wet for 5 s (section 7); that delay has not been run
+on this build yet.
 
 ## 5. Lessons from getting there
 
@@ -173,7 +175,7 @@ through the sounder. The config turns the output off at boot for that reason.
 
 The file in `../esphome/` is the bench build with the changes below. It passes `esphome config` and
 `esphome compile` under ESPHome 2026.10.0 (12/22/2026). It has not itself been flashed.
-The last two rows were added after the soldered build and have not been run on any unit.
+The last three rows were added after the soldered build and have not been run on any unit.
 
 | Change | Bench build | Published file |
 |---|---|---|
@@ -183,6 +185,7 @@ The last two rows were added after the soldered build and have not been run on a
 | Entities and names | button, LED, buzzer enabled; bench device name | those four entities disabled by default; device name `defiant-leak-sensor` |
 | Chip set-up | a chip counted as online as soon as it answered | online only when its id reads back (`0x23`; `0x5959` and `0x8315`) and every set-up write is acknowledged; a warning is logged if not |
 | Sensor fault | none | "Sensor fault" turns on when a chip has not answered for 5 s; "Temperature" and "Humidity" then go to unknown and "Tamper" to off |
+| "Water" on delay | none | `delayed_on: 5s` |
 
 ## 8. What you give up
 
@@ -212,6 +215,6 @@ The last two rows were added after the soldered build and have not been run on a
 3. Done and verified: ESPHome reads temperature, humidity, motion and water with the radio held in reset, and
    recovers from a cell swap by itself.
 4. Open: buzzer (a soldered lead and a sweep), button and LED through the ESP32.
-5. Open: a run on the unit of what was added after the soldered build (section 7): the chip set-up checks and "Sensor fault".
+5. Open: a run on the unit of what was added after the soldered build (section 7): the chip set-up checks, "Sensor fault" and the "Water" on delay.
 6. Open: "rope unplugged" detection, the floor contacts, a reference check of temperature and humidity.
 7. Open: the `aioafero` pull request, not opened yet; it waits for PR #128, the last open piece of the split of PR #125 (`../library/`).
