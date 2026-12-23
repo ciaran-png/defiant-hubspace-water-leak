@@ -104,14 +104,19 @@ automation:
         to: "unavailable"
         for:
           minutes: 2           # long enough to ride out a restart or a firmware update
+      - platform: state
+        entity_id: binary_sensor.defiant_leak_sensor_sensor_fault
+        to: "on"               # a chip stopped answering: flat or missing cell, loose ribbon
     action:
       - service: notify.notify
         data:
-          message: "The leak sensor is offline. A leak would not be reported."
+          message: "The leak sensor is offline or reports a fault. A leak would not be reported."
 ```
 
-The second one covers the ESP32: with the stock radio gone, a dead ESP32 or a lost Wi-Fi link is otherwise a
-silent failure. It does not cover a flat cell (section 8).
+The second one covers both silent failures. With the stock radio gone, a dead ESP32 or a lost Wi-Fi link
+shows as `unavailable`. A flat or missing cell does not: the ESP32 stays online and the rope line is
+expected to read low, which looks dry (derived from the circuit, not measured). "Sensor fault" is there
+for that case; it was added after the soldered build and has not been run on a unit yet (section 7).
 
 ### The soldered build, Thu 12/17/2026
 
@@ -168,7 +173,7 @@ through the sounder. The config turns the output off at boot for that reason.
 
 The file in `../esphome/` is the bench build with the changes below. It passes `esphome config` and
 `esphome compile` under ESPHome 2026.10.0 (12/22/2026). It has not itself been flashed.
-The last row was added after the soldered build and has not been run on any unit.
+The last two rows were added after the soldered build and have not been run on any unit.
 
 | Change | Bench build | Published file |
 |---|---|---|
@@ -177,6 +182,7 @@ The last row was added after the soldered build and has not been run on any unit
 | Reporting rate | rope level four times a second; chip read and sent every 3 s | rope level on a 50 mV change or every 30 s; chip read every second, sent every 10 s. The detection path (ADC, peak filter, thresholds) is unchanged |
 | Entities and names | button, LED, buzzer enabled; bench device name | those four entities disabled by default; device name `defiant-leak-sensor` |
 | Chip set-up | a chip counted as online as soon as it answered | online only when its id reads back (`0x23`; `0x5959` and `0x8315`) and every set-up write is acknowledged; a warning is logged if not |
+| Sensor fault | none | "Sensor fault" turns on when a chip has not answered for 5 s; "Temperature" and "Humidity" then go to unknown and "Tamper" to off |
 
 ## 8. What you give up
 
@@ -187,7 +193,7 @@ The last row was added after the soldered build and has not been run on any unit
   drain in this mode was not measured, and the config has no battery-level entity.
 - **A warning when the cell is flat.** "Water" follows the rope voltage only. With a flat or missing cell the
   ESP32 stays online and the rope line is expected to read low, which looks dry (derived from the circuit, not
-  measured). The one sign is "I2C bus status" leaving `ONLINE`, so alert on that too.
+  measured). "Sensor fault" is there for this case (section 7); it has not been run on a unit yet.
 - **The floor contacts**, for now: only the rope input is read.
 
 ## 9. Other routes
@@ -206,6 +212,6 @@ The last row was added after the soldered build and has not been run on any unit
 3. Done and verified: ESPHome reads temperature, humidity, motion and water with the radio held in reset, and
    recovers from a cell swap by itself.
 4. Open: buzzer (a soldered lead and a sweep), button and LED through the ESP32.
-5. Open: a run on the unit of what was added after the soldered build (section 7): the chip set-up checks.
+5. Open: a run on the unit of what was added after the soldered build (section 7): the chip set-up checks and "Sensor fault".
 6. Open: "rope unplugged" detection, the floor contacts, a reference check of temperature and humidity.
 7. Open: the `aioafero` pull request, not opened yet; it waits for PR #128, the last open piece of the split of PR #125 (`../library/`).

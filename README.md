@@ -155,6 +155,7 @@ With the default `friendly_name: Defiant Leak Sensor` (which Home Assistant slug
 | `binary_sensor.defiant_leak_sensor_tamper` `"Tamper"` | Verified live | Any-motion slope interrupt from `STK8321` (`0x0F`, `5 s` hold, auto-cleared latch) |
 | `sensor.defiant_leak_sensor_water_level` `"Water level"` | Verified live | Diagnostic rope ADC voltage (`V`, published on `50 mV` change or every `30 s`) |
 | `sensor.defiant_leak_sensor_i2c_bus_status` `"I2C bus status"` | Verified live | Diagnostic hot-plug state: `STK(0x0F)=ONLINE \| CHT(0x40)=ONLINE` (or `waiting`) |
+| `binary_sensor.defiant_leak_sensor_sensor_fault` `"Sensor fault"` | Not run on hardware yet | Diagnostic: `on` when either I2C chip has not answered for `5 s` (flat or missing cell, loose ribbon or wire). `Temperature` and `Humidity` then go to `unknown` and `Tamper` to `off` |
 | `binary_sensor.defiant_leak_sensor_status` `"Status"` | Verified live | ESPHome connection health (`on` while connected to Home Assistant) |
 | `sensor.defiant_leak_sensor_wifi_signal` `"WiFi signal"` | Verified live | Companion ESP32 Wi-Fi RSSI (`dBm`) |
 | `sensor.defiant_leak_sensor_uptime` `"Uptime"` | Verified live | Companion ESP32 uptime (`s`) |
@@ -166,12 +167,12 @@ With the default `friendly_name: Defiant Leak Sensor` (which Home Assistant slug
 
 Read [doc 04 section 8](docs/04-LOCAL-CONTROL-TAKEOVER.md) before replacing a safety alarm in service:
 
-- **No local siren on the unit.** Because the onboard buzzer drive is still an open item and the stock radio is held in reset, all audible and mobile leak alerts must be configured in Home Assistant (for example, voice announcements, smart speakers and critical phone notifications), along with an automation alerting if `Status` turns `unavailable` or `I2C bus status` drops off `ONLINE`.
+- **No local siren on the unit.** Because the onboard buzzer drive is still an open item and the stock radio is held in reset, all audible and mobile leak alerts must be configured in Home Assistant (for example, voice announcements, smart speakers and critical phone notifications), along with an automation alerting if `Status` turns `unavailable` or `Sensor fault` turns `on`.
 - **USB-tethered companion ESP32.** The companion ESP32 runs continuously on Wi-Fi from `5 V` USB power, while the detector's `CR123A` cell powers only the micropower sensors and analog rope divider.
 - **4 ft sensing cable only (housing floor contacts not wired).** Water sensing in this takeover reads the 4 ft braided cable on `J1 pad f` (daisy-chainable with additional sensing cables); the two metal studs on the bottom of the plastic housing are not wired into the ESP32.
 - **No Hubspace app notifications** while `Pad 3` (`RST`) is grounded.
 - **Brief false `Water` alerts on the soldered build.** On the soldered unit a dry rope has shown single half-second spikes to about `1.1 V`, over the `1.05 V` trigger, which turn `Water` on for about three seconds. The cause is not proven. A wet rope stays over the trigger, so the example automation in [doc 04 section 4](docs/04-LOCAL-CONTROL-TAKEOVER.md) alerts only after 10 seconds of `on`. On the same unit the status LED blinks green, which it did not do on the bench, so the stock radio may be running there rather than held in reset.
-- **A flat or missing cell looks dry.** `Water` follows the rope voltage only, and the rope is fed from the detector's `3.3 V` rail. Without the cell the ESP32 stays online and `Water` is expected to stay `off` (derived from the circuit, not measured), while `Temperature`, `Humidity` and `Tamper` keep their last values. The one sign is `I2C bus status` leaving `ONLINE`, so alert on that as well.
+- **A flat or missing cell looks dry.** `Water` follows the rope voltage only, and the rope is fed from the detector's `3.3 V` rail. Without the cell the ESP32 stays online and `Water` is expected to stay `off` (derived from the circuit, not measured). `Sensor fault` is there for this case: it turns `on` when a chip has not answered for `5 s`, and the stale `Temperature`, `Humidity` and `Tamper` values are cleared. It was added after the soldered build and has not been run on a unit yet: pull the cell once and check that it turns `on` before you rely on it.
 
 ## Findings at a glance
 
@@ -212,7 +213,7 @@ The detector runs off `3.0 V` lithium `CR123A` cells (zero mains voltage), while
 
 ## Status
 
-Hardware teardown, I2C protocol decode (`CHT8315` at `0x40` and `STK8321`-class IMU at `0x0F`), 4 ft water-rope analog calibration (`J1 pad f`), `aioafero` `WaterLeakSensorController` patch (1,075 tests, 100% coverage), and wired ESPHome local takeover into Home Assistant verified on live hardware, December 2026. The published [`esphome/swlz20bwb-takeover.yaml`](esphome/swlz20bwb-takeover.yaml) validates and compiles cleanly under ESPHome 2026.10.0 and folds in four small cleanups over the raw bench YAML (throttled `Water level` reporting, `delayed_off: 2s` on `Water`, `disabled_by_default` on optional unverified entities, and canonical `GPIO21`/`GPIO22` pin defaults; see [doc 04 section 7](docs/04-LOCAL-CONTROL-TAKEOVER.md)). Added after the soldered build and not yet run on any unit: the id and write checks at chip set-up.
+Hardware teardown, I2C protocol decode (`CHT8315` at `0x40` and `STK8321`-class IMU at `0x0F`), 4 ft water-rope analog calibration (`J1 pad f`), `aioafero` `WaterLeakSensorController` patch (1,075 tests, 100% coverage), and wired ESPHome local takeover into Home Assistant verified on live hardware, December 2026. The published [`esphome/swlz20bwb-takeover.yaml`](esphome/swlz20bwb-takeover.yaml) validates and compiles cleanly under ESPHome 2026.10.0 and folds in four small cleanups over the raw bench YAML (throttled `Water level` reporting, `delayed_off: 2s` on `Water`, `disabled_by_default` on optional unverified entities, and canonical `GPIO21`/`GPIO22` pin defaults; see [doc 04 section 7](docs/04-LOCAL-CONTROL-TAKEOVER.md)). Added after the soldered build and not yet run on any unit: the id and write checks at chip set-up and the `Sensor fault` entity.
 
 ## Trademarks
 

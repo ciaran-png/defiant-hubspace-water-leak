@@ -7,7 +7,8 @@
 # Mapped by meter and logger but NOT verified end to end, so their entities start disabled in Home Assistant:
 # the push button, the status LED, the buzzer (held probes on Q2 and on Pad 5 made no sound; see docs/04).
 # This published file differs from the bench build (docs/04 section 7); it validates and compiles but has not itself
-# been flashed. Added after the soldered build and NOT yet run on any unit: the id and write checks at chip set-up.
+# been flashed. Added after the soldered build and NOT yet run on any unit: the id and write checks at chip set-up
+# and the "Sensor fault" entity.
 #
 # Also available locally: temperature and humidity readings.
 #
@@ -43,6 +44,9 @@ substitutions:
   water_wet_volts: "1.05"    # at or above: Water on
   water_dry_volts: "0.95"    # below: Water off
   cht_read_seconds: "10"     # how often temperature and humidity go to Home Assistant
+  # "Sensor fault" turns on when a chip has not answered for this many seconds in a row. One missed poll, which
+  # the soldered build shows now and then, is over in a second and does not count.
+  sensor_fault_seconds: "5"
   # STK8321 slope (any-motion) threshold, register 0x28. The stock radio writes 0xFF. The bench ran 0x28, which
   # trips on a nudge of the housing. Lower = more sensitive.
   stk_slope_threshold: "0x28"
@@ -184,6 +188,16 @@ binary_sensor:
     filters:
       - delayed_off: 5s
 
+  # On when either chip has not answered for sensor_fault_seconds: the cell is flat or out, the J4 ribbon is
+  # unplugged (0x40 only) or a wire is off. "Water" cannot show this: without the cell the rope line is expected
+  # to read low (derived, not measured), which looks dry. Set by the interval below, which also clears the
+  # readings of the chip that went away.
+  - platform: template
+    id: sensor_fault
+    name: "Sensor fault"
+    device_class: problem
+    entity_category: diagnostic
+
   # Optional, not verified through the DevKit. S1 pad B measured as tied to 3.3 V while pressed (active HIGH).
   - platform: gpio
     id: push_button
@@ -285,6 +299,7 @@ interval:
           // Set-up attempts in a row on a chip that answered but was not accepted. A warning is logged on the
           // first and then on every 30th, so a chip that keeps failing does not fill the log.
           static uint32_t stk_refused = 0, cht_refused = 0;
+          static uint32_t stk_down = 0, cht_down = 0;   // seconds in a row each chip has not been ready
           tick++;
           uint8_t reg = 0x00, buf[2] = {0, 0};
 
@@ -366,6 +381,18 @@ interval:
               id(cht_ready) = false;
             }
           }
+
+          // "Sensor fault": a chip that has not been ready for sensor_fault_seconds in a row. When a chip gets
+          // there, its last values are stale: "Tamper" goes off, temperature and humidity go to unknown.
+          stk_down = id(stk_ready) ? 0 : stk_down + 1;
+          cht_down = id(cht_ready) ? 0 : cht_down + 1;
+          if (stk_down == ${sensor_fault_seconds}) id(stk_motion).publish_state(false);
+          if (cht_down == ${sensor_fault_seconds}) {
+            id(cht_temperature).publish_state(NAN);
+            id(cht_humidity).publish_state(NAN);
+          }
+          id(sensor_fault).publish_state(stk_down >= ${sensor_fault_seconds} ||
+                                         cht_down >= ${sensor_fault_seconds});
 
           char stbuf[80];
           snprintf(stbuf, sizeof(stbuf), "STK(0x0F)=%s | CHT(0x40)=%s",
