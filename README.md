@@ -149,7 +149,7 @@ With the default `friendly_name: Defiant Leak Sensor` (which Home Assistant slug
 
 | Entity | Verification | What it does |
 |---|---|---|
-| `binary_sensor.defiant_leak_sensor_water` `"Water"` | Verified live | Moisture alert (`on` at `>= 1.05 V`, `off` below `0.95 V` with `2 s` hold) |
+| `binary_sensor.defiant_leak_sensor_water` `"Water"` | Verified live | Moisture alert (`on` at `>= 1.05 V`, `off` below `0.95 V` with `2 s` hold). Brief false `on` spikes were seen on the soldered build ([What you give up](#what-you-give-up)) |
 | `sensor.defiant_leak_sensor_temperature` `"Temperature"` | Verified live | Continuous room temperature from `CHT8315` (`0x40`, `0.03125 °C` steps) |
 | `sensor.defiant_leak_sensor_humidity` `"Humidity"` | Verified live | Continuous relative humidity from `CHT8315` (`0x40`, 15-bit `%RH`) |
 | `binary_sensor.defiant_leak_sensor_tamper` `"Tamper"` | Verified live | Any-motion slope interrupt from `STK8321` (`0x0F`, `5 s` hold, auto-cleared latch) |
@@ -170,6 +170,8 @@ Read [doc 04 section 8](docs/04-LOCAL-CONTROL-TAKEOVER.md) before replacing a sa
 - **USB-tethered companion ESP32.** The companion ESP32 runs continuously on Wi-Fi from `5 V` USB power, while the detector's `CR123A` cell powers only the micropower sensors and analog rope divider.
 - **4 ft sensing cable only (housing floor contacts not wired).** Water sensing in this takeover reads the 4 ft braided cable on `J1 pad f` (daisy-chainable with additional sensing cables); the two metal studs on the bottom of the plastic housing are not wired into the ESP32.
 - **No Hubspace app notifications** while `Pad 3` (`RST`) is grounded.
+- **Brief false `Water` alerts on the soldered build.** On the soldered unit a dry rope has shown single half-second spikes to about `1.1 V`, over the `1.05 V` trigger, which turn `Water` on for about three seconds. The cause is not proven. A wet rope stays over the trigger, so the example automation in [doc 04 section 4](docs/04-LOCAL-CONTROL-TAKEOVER.md) alerts only after 10 seconds of `on`. On the same unit the status LED blinks green, which it did not do on the bench, so the stock radio may be running there rather than held in reset.
+- **A flat or missing cell looks dry.** `Water` follows the rope voltage only, and the rope is fed from the detector's `3.3 V` rail. Without the cell the ESP32 stays online and `Water` is expected to stay `off` (derived from the circuit, not measured), while `Temperature`, `Humidity` and `Tamper` keep their last values. The one sign is `I2C bus status` leaving `ONLINE`, so alert on that as well.
 
 ## Findings at a glance
 
