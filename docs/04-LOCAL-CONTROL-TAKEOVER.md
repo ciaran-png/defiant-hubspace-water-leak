@@ -80,8 +80,8 @@ The rope numbers, the thresholds and their margins are in doc 03 section 4.
 
 ### Using it in Home Assistant
 
-The detector's own alarm is silent in this mode (section 6), so the alert has to come from Home Assistant. A
-minimal automation, with the entity name the default config produces:
+The detector's own alarm is silent in this mode (section 6), so the alert has to come from Home Assistant. Two
+minimal automations, with the entity name the default config produces:
 
 ```yaml
 automation:
@@ -96,10 +96,22 @@ automation:
       - service: notify.notify            # your phone, a speaker, a siren
         data:
           message: "Water detected by the leak sensor."
+
+  - alias: Leak sensor offline
+    trigger:
+      - platform: state
+        entity_id: binary_sensor.defiant_leak_sensor_water
+        to: "unavailable"
+        for:
+          minutes: 2           # long enough to ride out a restart or a firmware update
+    action:
+      - service: notify.notify
+        data:
+          message: "The leak sensor is offline. A leak would not be reported."
 ```
 
-Add a second alert for that entity going `unavailable`: with the stock radio gone, a dead ESP32 or a lost
-Wi-Fi link is otherwise a silent failure.
+The second one covers the ESP32: with the stock radio gone, a dead ESP32 or a lost Wi-Fi link is otherwise a
+silent failure.
 
 ### The soldered build, Thu 12/17/2026
 
