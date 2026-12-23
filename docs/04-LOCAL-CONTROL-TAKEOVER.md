@@ -111,7 +111,7 @@ automation:
 ```
 
 The second one covers the ESP32: with the stock radio gone, a dead ESP32 or a lost Wi-Fi link is otherwise a
-silent failure.
+silent failure. It does not cover a flat cell (section 8).
 
 ### The soldered build, Thu 12/17/2026
 
@@ -183,6 +183,9 @@ The file in `../esphome/` is the bench build with four changes. It passes `espho
   and Home Assistant all being up. Decide whether that is acceptable where the detector sits.
 - **Battery operation of the whole thing.** The cell powers the sensor board only; the DevKit needs USB. Cell
   drain in this mode was not measured, and the config has no battery-level entity.
+- **A warning when the cell is flat.** "Water" follows the rope voltage only. With a flat or missing cell the
+  ESP32 stays online and the rope line is expected to read low, which looks dry (derived from the circuit, not
+  measured). The one sign is "I2C bus status" leaving `ONLINE`, so alert on that too.
 - **The floor contacts**, for now: only the rope input is read.
 
 ## 9. Other routes
