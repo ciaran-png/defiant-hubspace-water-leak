@@ -14,7 +14,7 @@
 <p align="center">
   <a href="photos/ha-live-telemetry.png"><img src="photos/web/ha-live-telemetry.jpg" width="860" alt="Bench history plotted from Home Assistant: CHT8315 temperature and humidity, STK8321 motion tamper, and two cup-of-water immersions of the 4 ft sensing cable rising from 0.18 V dry to 3.155 V wet"></a>
   <br>
-  <sub>Plotted from the 12/11/2026 Home Assistant state history with the stock radio held in reset: continuous <code>CHT8315</code> temperature and humidity (which the stock Hubspace cloud never exposes), <code>STK8321</code> motion tamper, and two cup-of-water immersions of the 4 ft sensing cable jumping to <code>3.155 V</code>. Click for full size.</sub>
+  <sub>Plotted from the 12/11/2026 Home Assistant state history with the stock radio held in reset: continuous <code>CHT8315</code> temperature and humidity, <code>STK8321</code> motion tamper, and two cup-of-water immersions of the 4 ft sensing cable jumping to <code>3.155 V</code>. Click for full size.</sub>
 </p>
 
 <p align="center">
@@ -72,7 +72,7 @@ One package for the Defiant Wireless Battery-Operated Smart Water Leak Detector 
 
 ## Highlights
 
-- **Real continuous Temperature and Humidity, hidden by the stock cloud.** Although the detector carries a Sensylink `CHT8315` sensor (`0.03125 °C` resolution), the stock Hubspace cloud never reports actual temperature or humidity readings, only binary `normal` / `alerting` flags and threshold numbers. Reading `Pads 6` and `7` directly over ESPHome streams real-time `°C` / `°F` and `%RH` into Home Assistant.
+- **Continuous temperature and humidity readings.** The Hubspace cloud reports these only as `normal` / `alerting` flags, plus the threshold numbers. The detector carries a Sensylink `CHT8315` sensor (`0.03125 °C` resolution); reading `Pads 6` and `7` directly over ESPHome streams real-time `°C` / `°F` and `%RH` into Home Assistant.
 - **Local control with zero cloud, reversible by lifting one wire.** Grounding module `Pad 3` (`RST`) holds the flash-encrypted Leedarson `LA02301` (`ESP32-U4WDH`) radio off (`LED1` dark) while the board's always-on `3.33 V` supply keeps powering both I2C sensors and the 4 ft water-sensing divider. Nothing on the module is erased or reflashed.
 - **Hot-plug I2C setup.** A 1 Hz loop in [`esphome/swlz20bwb-takeover.yaml`](esphome/swlz20bwb-takeover.yaml) polls `0x0F` (`STK8321`-class accelerometer, chip ID `0x23`) and `0x40` (`CHT8315`, ID `0x5959` / `0x8315`), writes their operating registers whenever a battery goes in, and clears latched motion interrupts on `0x0F` automatically.
 - **4 ft water-sensing cable characterized across dry, damp and submerged states.** `J1 pad f` reads `0.14` to `0.30 V` (`0.181 V` average) with a bone-dry 4 ft braided cable seated, about `0.91 V` while residual moisture dries out of the braid, `1.64` to `1.66 V` on a tip dip, and `3.155 V` flat (at the ESP32 12 dB ADC ceiling) with the cable in a cup of water, leaving `0.24 V` dry margin and `0.34 V` wet margin around the `0.95 V` / `1.05 V` thresholds.
@@ -195,7 +195,7 @@ Read [doc 04 section 8](docs/04-LOCAL-CONTROL-TAKEOVER.md) before replacing a sa
 - [`esphome/swlz20bwb-takeover.yaml`](esphome/swlz20bwb-takeover.yaml): standalone and remote-package ESPHome configuration.
 - [`enclosure/`](enclosure/): printable box for the detector and the ESP32 (STL).
 - [`library/`](library/): `aioafero` `WaterLeakSensorController` patch, scrubbed device dump (`version_data: null`), tests (100% coverage) and upstream PR draft.
-- [`tools/`](tools/): listen-only UART and I2C capture scripts used during reverse engineering.
+- [`tools/`](tools/): listen-only UART and I2C capture scripts used for this work.
 - [`photos/`](photos/): teardown macros, bench photo, plotted Home Assistant bench history and wiring map (QR/setup codes painted over, all metadata stripped).
 - [`scripts/audit_no_secrets.py`](scripts/audit_no_secrets.py): pre-publish audit for home paths, LAN/Tailscale IPs, MACs, Afero IDs, setup codes, raw binaries and image metadata chunks.
 

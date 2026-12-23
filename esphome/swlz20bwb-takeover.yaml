@@ -9,7 +9,7 @@
 # This published file differs from the bench build in four small ways (docs/04 section 7); it validates and compiles
 # but has not itself been flashed.
 #
-# What the stock cloud never gives you: the real temperature and humidity. Hubspace only reports normal/alerting.
+# Also available locally: temperature and humidity readings.
 #
 # Hookup (docs/04-LOCAL-CONTROL-TAKEOVER.md; the 9-pad row is on the radio module, Pad 1 at the GND-marked end):
 #   module Pad 3 (RST)  -> battery minus tab         holds the radio in reset; stays on the whole time
