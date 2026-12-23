@@ -199,7 +199,8 @@ Read [doc 04 section 8](docs/04-LOCAL-CONTROL-TAKEOVER.md) before replacing a sa
 - [`library/`](library/): `aioafero` `WaterLeakSensorController` patch, scrubbed device dump (`version_data: null`), tests (100% coverage) and upstream PR draft.
 - [`tools/`](tools/): listen-only UART and I2C capture scripts used for this work.
 - [`photos/`](photos/): teardown macros, bench photo, plotted Home Assistant bench history and wiring map (QR/setup codes painted over, all metadata stripped).
-- [`scripts/audit_no_secrets.py`](scripts/audit_no_secrets.py): pre-publish audit for home paths, LAN/Tailscale IPs, MACs, Afero IDs, setup codes, raw binaries and image metadata chunks.
+- [`scripts/audit_no_secrets.py`](scripts/audit_no_secrets.py): pre-publish audit for home paths, LAN/Tailscale IPs and host names, hardware addresses, UUIDs, Afero IDs, setup codes, capture, key and firmware files, and image metadata.
+- [`tests/`](tests/): tests for the audit, run with `pip install -r requirements_test.txt` and `pytest`.
 
 ## Safety and power order
 
