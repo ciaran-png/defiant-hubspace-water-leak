@@ -49,7 +49,7 @@ substitutions:
   water_on_seconds: "5"
   cht_read_seconds: "10"     # how often temperature and humidity go to Home Assistant
   # "Sensor fault" turns on when a chip has not answered for this many seconds in a row. One missed poll, which
-  # the soldered build shows now and then, is over in a second and does not count.
+  # the soldered build shows now and then, counts as two (the poll, then the new set-up): keep this at 3 or more.
   sensor_fault_seconds: "5"
   # STK8321 slope (any-motion) threshold, register 0x28. The stock radio writes 0xFF. The bench ran 0x28, which
   # trips on a nudge of the housing. Lower = more sensitive.
@@ -308,12 +308,13 @@ interval:
           // Set-up attempts in a row on a chip that answered but was not accepted. A warning is logged on the
           // first and then on every 30th, so a chip that keeps failing does not fill the log.
           static uint32_t stk_refused = 0, cht_refused = 0;
-          static uint32_t stk_down = 0, cht_down = 0;   // seconds in a row each chip has not been ready
+          static uint32_t stk_down = 0, cht_down = 0;   // seconds in a row without a good read of each chip
           tick++;
           uint8_t reg = 0x00, buf[2] = {0, 0};
+          bool stk_read = false;   // the STK8321's status was read in this round; its set-up alone does not count
 
           // STK8321 accelerometer, 0x0F. Register 0x00 is the chip id (0x23). The chip counts as online only
-          // when that id reads back and every set-up write is acknowledged.
+          // when that id reads back, its status can be read and every set-up write is acknowledged.
           if (!id(stk_ready)) {
             if (id(bus_a).write_readv(0x0F, &reg, 1, buf, 1) == esphome::i2c::ERROR_OK) {
               // The stock radio's set-up values (docs/03 section 2), with the slope threshold from the
@@ -323,7 +324,11 @@ interval:
                 {0x20, 0x05}, {0x21, 0x07}, {0x28, ${stk_slope_threshold}},
                 {0x11, 0x74}, {0x21, 0x87},
               };
-              bool written = buf[0] == 0x23;
+              // The set-up clears a latched motion, so read the status first: it still holds a motion from just
+              // before a missed poll, or from while the DevKit restarted.
+              uint8_t r09 = 0x09, pending = 0;
+              bool written = buf[0] == 0x23 &&
+                             id(bus_a).write_readv(0x0F, &r09, 1, &pending, 1) == esphome::i2c::ERROR_OK;
               for (const auto &w : stk_init) {
                 written = written && id(bus_a).write(0x0F, w, 2) == esphome::i2c::ERROR_OK;
               }
@@ -331,14 +336,19 @@ interval:
                 ESP_LOGI("stk8321", "online, chip id 0x%02X", buf[0]);
                 id(stk_ready) = true;
                 stk_refused = 0;
+                if (pending != 0) id(stk_motion).publish_state(true);
               } else if (stk_refused++ % 30 == 0) {
                 ESP_LOGW("stk8321", "0x0F answered with chip id 0x%02X (expected 0x23) and was not set up: "
-                         "wrong id, or a set-up write was not acknowledged", buf[0]);
+                         "wrong id, or its status read or a set-up write was not acknowledged", buf[0]);
               }
             }
           } else {
-            uint8_t r09 = 0x09, sts = 0;
-            if (id(bus_a).write_readv(0x0F, &r09, 1, &sts, 1) == esphome::i2c::ERROR_OK) {
+            // The set-up leaves 0x11 at 0x74. Any other value means the chip lost power between two polls and is
+            // back at its defaults, with motion detection off: set it up again.
+            uint8_t r09 = 0x09, sts = 0, r11 = 0x11, mode = 0;
+            if (id(bus_a).write_readv(0x0F, &r09, 1, &sts, 1) == esphome::i2c::ERROR_OK &&
+                id(bus_a).write_readv(0x0F, &r11, 1, &mode, 1) == esphome::i2c::ERROR_OK && mode == 0x74) {
+              stk_read = true;
               if (sts != 0) {
                 // The interrupt is latched: clear it, so the next read shows new motion only.
                 const uint8_t clr[2] = {0x21, 0x87};
@@ -391,9 +401,9 @@ interval:
             }
           }
 
-          // "Sensor fault": a chip that has not been ready for sensor_fault_seconds in a row. When a chip gets
+          // "Sensor fault": a chip that has not been read for sensor_fault_seconds in a row. When a chip gets
           // there, its last values are stale: "Tamper" goes off, temperature and humidity go to unknown.
-          stk_down = id(stk_ready) ? 0 : stk_down + 1;
+          stk_down = stk_read ? 0 : stk_down + 1;
           cht_down = id(cht_ready) ? 0 : cht_down + 1;
           if (stk_down == ${sensor_fault_seconds}) id(stk_motion).publish_state(false);
           if (cht_down == ${sensor_fault_seconds}) {
