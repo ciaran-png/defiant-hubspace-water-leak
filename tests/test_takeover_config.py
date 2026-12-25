@@ -116,6 +116,11 @@ class PollLambdaTest(unittest.TestCase):
         tamper = [(2, "off"), (21, "on"), (22, "off")]
         assert self.changes("motion_then_missed_poll", "tamper") == tamper
 
+    def test_humidity_at_full_scale(self) -> None:
+        """The top bit of the humidity register reads as 100 %, not as 0 %."""
+        assert self.changes("humidity_full_scale", "humidity") == [(1, "100.000")]
+        assert self.changes("humidity_just_below", "humidity") == [(1, "99.997")]
+
 
 if __name__ == "__main__":
     unittest.main()
