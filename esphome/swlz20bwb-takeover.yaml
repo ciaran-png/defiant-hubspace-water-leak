@@ -43,8 +43,9 @@ substitutions:
   # damp braid about 0.91, tip in water 1.64 to 1.66, rope under water 3.155.
   water_wet_volts: "1.05"    # at or above: Water on
   water_dry_volts: "0.95"    # below: Water off
-  # The reading must stay wet this long before Water turns on. The soldered build showed half-second spikes to
-  # about 1.1 V on a dry rope (docs/04 section 4); a wet rope stays over the threshold.
+  # The reading must stay wet this long before Water turns on; dry gaps under 2 s do not count as dry. The soldered
+  # build showed half-second spikes to about 1.1 V on a dry rope (docs/04 section 4); a wet rope stays over the
+  # threshold.
   water_on_seconds: "5"
   cht_read_seconds: "10"     # how often temperature and humidity go to Home Assistant
   # "Sensor fault" turns on when a chip has not answered for this many seconds in a row. One missed poll, which
@@ -170,10 +171,12 @@ binary_sensor:
   - platform: status
     name: "Status"
 
-  # Wet at or above water_wet_volts, dry below water_dry_volts. delayed_on: the reading must stay wet for
-  # water_on_seconds before "Water" turns on, so a short spike on a dry rope does not. delayed_off: water climbing
-  # the braid takes about three seconds to settle, and the reading must stay dry for 2 s before "Water" clears,
-  # so it never chatters.
+  # Wet at or above water_wet_volts, dry below water_dry_volts. Keep delayed_off first. It holds "wet" through a
+  # dry gap shorter than 2 s, so a leak whose reading dips neither clears nor starts the wait again (and water
+  # climbing the braid, about three seconds, does not make it chatter). delayed_on: that held level must last
+  # water_on_seconds before "Water" turns on, so a single short spike on a dry rope does not turn it on. The cost:
+  # the 2 s hold counts towards the wait, so with 5 s one wet burst of about 2.6 s is enough for a short "on", and
+  # spikes that follow each other within 2 s are joined into one wet period (docs/03 section 4).
   - platform: analog_threshold
     id: water
     name: "Water"
@@ -183,8 +186,8 @@ binary_sensor:
       upper: ${water_wet_volts}
       lower: ${water_dry_volts}
     filters:
-      - delayed_on: ${water_on_seconds}s
       - delayed_off: 2s
+      - delayed_on: ${water_on_seconds}s
 
   # STK8321 at 0x0F: on when the interrupt status register 0x09 is not zero. Held 5 s after the last motion.
   - platform: template
