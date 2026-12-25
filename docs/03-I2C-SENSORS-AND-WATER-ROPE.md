@@ -195,7 +195,7 @@ peak), and a 0.75 s dip every 4 s kept it off for as long as the dips went on. T
 | one wet burst of 2.5 or 2.55 s | turns on for a moment in some runs |
 | one wet burst of 2.6 s or more | turns on, at 2.6 s only for a moment |
 | 0.1 s spikes, one every 2.35 s or less | turns on after 5 s and stays on while they last |
-| 0.1 s spikes, one every 2.5 s | turned on in 8 of 10 one-minute runs, 13 s after the first spike at the earliest, and off again in some |
+| 0.1 s spikes, one every 2.5 s | turned on in most one-minute runs, 5 s after the first spike at the earliest, and off again in some |
 | 0.1 s spikes, one every 2.75 s or more | stays off |
 | 0.5 s spikes, one every 2.5 s / 3 s / 3.5 s | turns on and stays on / turns on now and then / stays off |
 
