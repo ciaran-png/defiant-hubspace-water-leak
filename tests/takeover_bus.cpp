@@ -143,6 +143,25 @@ int main(int argc, char **argv) {
         accelerometer.move();
       accelerometer.absent = now == 20;
     }
+    if (scenario == "motion_during_fault") {
+      // A loose wire: from 10 on the chip answers in second 21 only, enough for a set-up and no more.
+      if (now == 20)
+        accelerometer.move();
+      accelerometer.absent = now >= 10 && now != 21;
+    }
+    if (scenario == "mode_stuck_later") {
+      // From 10 on the power mode reads back wrong: a set-up every other second, and never a good read.
+      if (now == 10)
+        accelerometer.reg[0x11] = 0;
+      accelerometer.mode_stuck = now >= 10;
+      if (now == 25)
+        accelerometer.move();
+    }
+    if (scenario == "motion_then_cell_out") {
+      if (now == 9)
+        accelerometer.move();
+      accelerometer.absent = climate.absent = now >= 10;
+    }
     if (scenario == "cell_out") {
       if (now == 10)
         accelerometer.power_on();

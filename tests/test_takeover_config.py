@@ -116,6 +116,24 @@ class PollLambdaTest(unittest.TestCase):
         tamper = [(2, "off"), (21, "on"), (22, "off")]
         assert self.changes("motion_then_missed_poll", "tamper") == tamper
 
+    def test_motion_found_during_a_fault_does_not_stay_on(self) -> None:
+        """With no good read after the set-up, "Tamper" still goes off again."""
+        assert self.changes("motion_during_fault", "fault") == [(1, "off"), (14, "on")]
+        tamper = [(2, "off"), (21, "on"), (21, "off")]
+        assert self.changes("motion_during_fault", "tamper") == tamper
+
+    def test_motion_while_the_power_mode_does_not_stick(self) -> None:
+        """A chip that is set up over and over does not leave "Tamper" on."""
+        assert self.changes("mode_stuck_later", "fault") == [(1, "off"), (14, "on")]
+        tamper = [(2, "off"), (25, "on"), (25, "off")]
+        assert self.changes("mode_stuck_later", "tamper") == tamper
+
+    def test_tamper_goes_off_when_the_fault_starts(self) -> None:
+        """Motion in the last good read does not stay on without the chip."""
+        assert self.changes("motion_then_cell_out", "fault") == [(1, "off"), (14, "on")]
+        tamper = [(2, "off"), (9, "on"), (14, "off")]
+        assert self.changes("motion_then_cell_out", "tamper") == tamper
+
     def test_humidity_at_full_scale(self) -> None:
         """The top bit of the humidity register reads as 100 %, not as 0 %."""
         assert self.changes("humidity_full_scale", "humidity") == [(1, "100.000")]

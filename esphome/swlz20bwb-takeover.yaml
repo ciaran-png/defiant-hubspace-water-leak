@@ -405,9 +405,11 @@ interval:
 
           // "Sensor fault": a chip that has not been read for sensor_fault_seconds in a row. When a chip gets
           // there, its last values are stale: "Tamper" goes off, temperature and humidity go to unknown.
+          // "Tamper" is sent off on every round of the fault: a set-up that works for a moment can report motion,
+          // and without a good read after it nothing else would clear it. Repeats do not restart its 5 s hold.
           stk_down = stk_read ? 0 : stk_down + 1;
           cht_down = id(cht_ready) ? 0 : cht_down + 1;
-          if (stk_down == ${sensor_fault_seconds}) id(stk_motion).publish_state(false);
+          if (stk_down >= ${sensor_fault_seconds}) id(stk_motion).publish_state(false);
           if (cht_down == ${sensor_fault_seconds}) {
             id(cht_temperature).publish_state(NAN);
             id(cht_humidity).publish_state(NAN);
