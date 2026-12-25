@@ -65,6 +65,10 @@ gives `0x21`. No part that reads `0x21` is known to us, so the check stays as it
 "answered with chip id 0x21 (expected 0x23)", "Tamper" would never work and "Sensor fault" would stay on. If you see
 that warning, please open an issue with the id it shows.
 
+**Limit: a power loss that repeats every few seconds.** The set-up runs again each time, but motion that falls between
+the power loss and the new set-up is missed, and no fault shows because the chip answers in between. Seen against the
+simulated bus with a power loss every 3 s, not on a unit.
+
 Not verified: which bit of `0x09` is the slope interrupt (any set bit counts), the acceleration data registers,
 and how sensitive `0xFF` and `0x28` are in g.
 
@@ -187,9 +191,11 @@ peak), and a 0.75 s dip every 4 s kept it off for as long as the dips went on. T
 | Dry rope with | "Water" |
 |---|---|
 | one spike of 0.1 or 0.5 s | stays off |
-| one wet burst of 2.5 s or less | stays off |
+| one wet burst of 2.45 s or less | stays off |
+| one wet burst of 2.5 or 2.55 s | turns on for a moment in some runs |
 | one wet burst of 2.6 s or more | turns on, at 2.6 s only for a moment |
-| 0.1 s spikes, one every 2.5 s or less | turns on after 5 s and stays on while they last (at 2.5 s not in every run) |
+| 0.1 s spikes, one every 2.35 s or less | turns on after 5 s and stays on while they last |
+| 0.1 s spikes, one every 2.5 s | turned on in 8 of 10 one-minute runs, 13 s after the first spike at the earliest, and off again in some |
 | 0.1 s spikes, one every 2.75 s or more | stays off |
 | 0.5 s spikes, one every 2.5 s / 3 s / 3.5 s | turns on and stays on / turns on now and then / stays off |
 

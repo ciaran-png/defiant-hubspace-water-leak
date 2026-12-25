@@ -110,7 +110,7 @@ automation:
     action:
       - service: notify.notify
         data:
-          message: "The leak sensor is offline or reports a fault. A leak would not be reported."
+          message: "The leak sensor is offline or reports a fault. A leak might not be reported."
 ```
 
 The second one covers both silent failures. With the stock radio gone, a dead ESP32 or a lost Wi-Fi link
@@ -187,7 +187,7 @@ tested against a simulated bus ([`../tests/`](../tests/)), which does not show h
 | Reporting rate | rope level four times a second; chip read and sent every 3 s | rope level on a 50 mV change or every 30 s; chip read every second, sent every 10 s. The detection path (ADC, peak filter, thresholds) is unchanged |
 | Entities and names | button, LED, buzzer enabled; bench device name | those four entities disabled by default; device name `defiant-leak-sensor` |
 | Chip set-up | a chip counted as online as soon as it answered | online only when its id reads back (`0x23`; `0x5959` and `0x8315`) and every set-up write is acknowledged; a warning is logged if not |
-| Sensor fault | none | "Sensor fault" turns on when a chip has not answered for 5 s; "Temperature" and "Humidity" then go to unknown and "Tamper" to off. For the accelerometer only a status read counts as an answer, so the fault clears about a second after its set-up |
+| Sensor fault | none | "Sensor fault" turns on when a chip has not answered for 5 s; "Temperature" and "Humidity" then go to unknown and "Tamper" to off. If a set-up during the fault finds motion, "Tamper" shows it for its usual 5 s hold and goes off again. For the accelerometer only a status read counts as an answer, so the fault clears about a second after its set-up |
 | Accelerometer after a short power loss | not noticed; motion stayed off | register `0x11` is checked once a second and the set-up runs again when it is not `0x74` |
 | Motion just before a missed poll, or during a DevKit restart | cleared by the set-up, never shown | read before the set-up and shown on "Tamper" |
 | "Water" on delay | none | `delayed_on: 5s`, after the clear delay, so a short dip does not hide a leak. The trade-off is in doc 03 section 4 |

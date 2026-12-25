@@ -176,7 +176,7 @@ binary_sensor:
   # dry gap shorter than 2 s, so a leak whose reading dips neither clears nor starts the wait again (and water
   # climbing the braid, about three seconds, does not make it chatter). delayed_on: that held level must last
   # water_on_seconds before "Water" turns on, so a single short spike on a dry rope does not turn it on. The cost:
-  # the 2 s hold counts towards the wait, so with 5 s one wet burst of about 2.6 s is enough for a short "on", and
+  # the 2 s hold counts towards the wait, so with 5 s one wet burst of about 2.5 s is enough for a short "on", and
   # spikes that follow each other within 2 s are joined into one wet period (docs/03 section 4).
   - platform: analog_threshold
     id: water
