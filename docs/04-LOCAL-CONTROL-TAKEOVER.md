@@ -106,7 +106,7 @@ automation:
           minutes: 2           # long enough to ride out a restart or a firmware update
       - platform: state
         entity_id: binary_sensor.defiant_leak_sensor_sensor_fault
-        to: "on"               # a chip stopped answering: flat or missing cell, loose ribbon
+        to: "on"               # a chip stopped answering: missing or very flat cell, loose ribbon
     action:
       - service: notify.notify
         data:
@@ -116,7 +116,8 @@ automation:
 The second one covers both silent failures. With the stock radio gone, a dead ESP32 or a lost Wi-Fi link
 shows as `unavailable`. A flat or missing cell does not: the ESP32 stays online and the rope line is
 expected to read low, which looks dry (derived from the circuit, not measured). "Sensor fault" is there
-for that case; it was added after the soldered build and has not been run on a unit yet (section 7).
+for a cell that is out or too flat for the chips to answer; it does not cover a rail that only sags
+(section 8). It was added after the soldered build and has not been run on a unit yet (section 7).
 
 ### The soldered build, Thu 12/17/2026
 
@@ -132,8 +133,9 @@ running rather than held in reset. Water, temperature, humidity and motion all w
 proven: a chip now and then misses a one-second poll and comes straight back, and the rope reading has single half-second
 spikes to about 1.1 V while dry, enough to flip "Water" on for about three seconds. A wet rope
 stays over the trigger the whole time, so the alert above waits for 10 seconds of wet. The published config
-now also keeps "Water" off until the reading has been wet for 5 s (section 7); that delay has not been run
-on this build yet.
+now also keeps "Water" off until the reading has been wet for 5 s, with dry gaps under 2 s bridged (section 7).
+Single spikes no longer turn it on by that logic; spikes in quick succession can (doc 03 section 4). That has not
+been run on this build yet.
 
 ## 5. Lessons from getting there
 
@@ -174,18 +176,22 @@ through the sounder. The config turns the output off at boot for that reason.
 ## 7. The published config against the bench build
 
 The file in `../esphome/` is the bench build with the changes below. It passes `esphome config` and
-`esphome compile` under ESPHome 2026.10.0 (12/22/2026). It has not itself been flashed.
-The last three rows were added after the soldered build and have not been run on any unit.
+`esphome compile` under ESPHome 2026.10.0 (12/25/2026). It has not itself been flashed.
+The last six rows were added after the soldered build and have not been run on any unit. The logic of the chip poll is
+tested against a simulated bus ([`../tests/`](../tests/)), which does not show how the real chips answer.
 
 | Change | Bench build | Published file |
 |---|---|---|
 | I2C pin defaults | `GPIO22` = SDA, `GPIO21` = SCL (clips reversed) | `GPIO21` = SDA (Pad 6), `GPIO22` = SCL (Pad 7) |
-| "Water" clear delay | none | `delayed_off: 2s` |
+| "Water" clear delay | none | `delayed_off: 2s`, ahead of the on delay below |
 | Reporting rate | rope level four times a second; chip read and sent every 3 s | rope level on a 50 mV change or every 30 s; chip read every second, sent every 10 s. The detection path (ADC, peak filter, thresholds) is unchanged |
 | Entities and names | button, LED, buzzer enabled; bench device name | those four entities disabled by default; device name `defiant-leak-sensor` |
 | Chip set-up | a chip counted as online as soon as it answered | online only when its id reads back (`0x23`; `0x5959` and `0x8315`) and every set-up write is acknowledged; a warning is logged if not |
-| Sensor fault | none | "Sensor fault" turns on when a chip has not answered for 5 s; "Temperature" and "Humidity" then go to unknown and "Tamper" to off |
-| "Water" on delay | none | `delayed_on: 5s` |
+| Sensor fault | none | "Sensor fault" turns on when a chip has not answered for 5 s; "Temperature" and "Humidity" then go to unknown and "Tamper" to off. For the accelerometer only a status read counts as an answer, so the fault clears about a second after its set-up |
+| Accelerometer after a short power loss | not noticed; motion stayed off | register `0x11` is checked once a second and the set-up runs again when it is not `0x74` |
+| Motion just before a missed poll, or during a DevKit restart | cleared by the set-up, never shown | read before the set-up and shown on "Tamper" |
+| "Water" on delay | none | `delayed_on: 5s`, after the clear delay, so a short dip does not hide a leak. The trade-off is in doc 03 section 4 |
+| Humidity at full scale | top bit dropped, so raw `0x8000` showed 0 % | 100 % |
 
 ## 8. What you give up
 
@@ -196,7 +202,13 @@ The last three rows were added after the soldered build and have not been run on
   drain in this mode was not measured, and the config has no battery-level entity.
 - **A warning when the cell is flat.** "Water" follows the rope voltage only. With a flat or missing cell the
   ESP32 stays online and the rope line is expected to read low, which looks dry (derived from the circuit, not
-  measured). "Sensor fault" is there for this case (section 7); it has not been run on a unit yet.
+  measured). "Sensor fault" is there for a cell that is out or too flat for the chips to answer (section 7); it has
+  not been run on a unit yet.
+- **A warning when the rail only sags.** "Sensor fault" goes by the two chips answering, and they are rated for much
+  less than 3.3 V (down to 1.7 V and 1.35 V by their datasheets). If the wet reading follows the rail in proportion, the
+  lowest one (1.26 V) would fall under the 1.05 V trigger at a rail of about 2.75 V, and a leak would read dry with no
+  fault shown. This is worked out, not measured: how the rope reading follows the rail, and whether the board's
+  converter ever holds a voltage in that range, are not known. Section 10 has the check.
 - **The floor contacts**, for now: only the rope input is read.
 
 ## 9. Other routes
@@ -215,6 +227,8 @@ The last three rows were added after the soldered build and have not been run on
 3. Done and verified: ESPHome reads temperature, humidity, motion and water with the radio held in reset, and
    recovers from a cell swap by itself.
 4. Open: buzzer (a soldered lead and a sweep), button and LED through the ESP32.
-5. Open: a run on the unit of what was added after the soldered build (section 7): the chip set-up checks, "Sensor fault" and the "Water" on delay.
+5. Open: a run on the unit of what was added after the soldered build (section 7): the chip set-up checks, "Sensor fault", the "Water" on delay, the set-up after a short power loss and motion around a missed poll.
 6. Open: "rope unplugged" detection, the floor contacts, a reference check of temperature and humidity.
-7. Open: the `aioafero` pull request, not opened yet; it waits for PR #128, the last open piece of the split of PR #125 (`../library/`).
+7. Open: a sagging rail. Lower the supply in steps from 3.3 V with the rope wet and note the rail, "Water level", "Water" and "Sensor fault" at each step (section 8).
+8. Open: which chip id other units read. Only `0x23` is accepted (doc 03 section 2).
+9. Open: the `aioafero` pull request, not opened yet; it waits for PR #128, the last open piece of the split of PR #125 (`../library/`).

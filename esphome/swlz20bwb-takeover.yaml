@@ -8,7 +8,8 @@
 # the push button, the status LED, the buzzer (held probes on Q2 and on Pad 5 made no sound; see docs/04).
 # This published file differs from the bench build (docs/04 section 7); it validates and compiles but has not itself
 # been flashed. Added after the soldered build and NOT yet run on any unit: the id and write checks at chip set-up,
-# the "Sensor fault" entity and the 5 s on-delay of "Water".
+# the "Sensor fault" entity, the 5 s on-delay of "Water", the accelerometer's set-up again after a short power loss
+# and 100 % humidity at full scale.
 #
 # Also available locally: temperature and humidity readings.
 #
@@ -197,8 +198,9 @@ binary_sensor:
     filters:
       - delayed_off: 5s
 
-  # On when either chip has not answered for sensor_fault_seconds: the cell is flat or out, the J4 ribbon is
-  # unplugged (0x40 only) or a wire is off. "Water" cannot show this: without the cell the rope line is expected
+  # On when either chip has not answered for sensor_fault_seconds: the cell is out or too flat for the chips to
+  # answer, the J4 ribbon is unplugged (0x40 only) or a wire is off. A rail that sags while both chips still answer
+  # does not show here (docs/04 section 8). "Water" cannot show this: without the cell the rope line is expected
   # to read low (derived, not measured), which looks dry. Set by the interval below, which also clears the
   # readings of the chip that went away.
   - platform: template
