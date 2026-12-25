@@ -149,10 +149,10 @@ With the default `friendly_name: Defiant Leak Sensor` (which Home Assistant slug
 
 | Entity | Verification | What it does |
 |---|---|---|
-| `binary_sensor.defiant_leak_sensor_water` `"Water"` | Verified live, except the `5 s` on-delay | Moisture alert (`on` after `5 s` at `>= 1.05 V`, `off` after `2 s` below `0.95 V`; a shorter dry gap does not restart the `5 s`). The on-delay is there for the brief dry-rope spikes seen on the soldered build ([What you give up](#what-you-give-up)) |
+| `binary_sensor.defiant_leak_sensor_water` `"Water"` | Verified live, except the `5 s` on-delay and the bridging of dry gaps | Moisture alert (`on` after `5 s` at `>= 1.05 V`, `off` after `2 s` below `0.95 V`; a shorter dry gap does not restart the `5 s`). The on-delay is there for the brief dry-rope spikes seen on the soldered build ([What you give up](#what-you-give-up)) |
 | `sensor.defiant_leak_sensor_temperature` `"Temperature"` | Verified live | Continuous room temperature from `CHT8315` (`0x40`, `0.03125 °C` steps) |
-| `sensor.defiant_leak_sensor_humidity` `"Humidity"` | Verified live | Continuous relative humidity from `CHT8315` (`0x40`, 15-bit `%RH`, `100 %` at full scale) |
-| `binary_sensor.defiant_leak_sensor_tamper` `"Tamper"` | Verified live | Any-motion slope interrupt from `STK8321` (`0x0F`, `5 s` hold, auto-cleared latch) |
+| `sensor.defiant_leak_sensor_humidity` `"Humidity"` | Verified live, except full scale | Continuous relative humidity from `CHT8315` (`0x40`, 15-bit `%RH`, `100 %` at full scale) |
+| `binary_sensor.defiant_leak_sensor_tamper` `"Tamper"` | Verified live, except after a short power loss or a missed poll | Any-motion slope interrupt from `STK8321` (`0x0F`, `5 s` hold, auto-cleared latch) |
 | `sensor.defiant_leak_sensor_water_level` `"Water level"` | Verified live | Diagnostic rope ADC voltage (`V`, published on `50 mV` change or every `30 s`) |
 | `sensor.defiant_leak_sensor_i2c_bus_status` `"I2C bus status"` | Verified live | Diagnostic hot-plug state: `STK(0x0F)=ONLINE \| CHT(0x40)=ONLINE` (or `waiting`) |
 | `binary_sensor.defiant_leak_sensor_sensor_fault` `"Sensor fault"` | Not run on hardware yet | Diagnostic: `on` when either I2C chip has not answered for `5 s` (cell missing or too flat for the chips, loose ribbon or wire). `Temperature` and `Humidity` then go to `unknown` and `Tamper` to `off` |

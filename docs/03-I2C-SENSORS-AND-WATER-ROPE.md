@@ -61,7 +61,7 @@ Result, 12/11: the "Tamper" binary sensor in Home Assistant followed the board b
 events.
 
 **Limit: only chip id `0x23` is accepted.** That is what this unit reads. The preliminary STK8321 datasheet (v0.9.1)
-gives `0x21`. No part that reads `0x21` has been seen, so the check stays as it is. On such a part the log would warn
+gives `0x21`. No part that reads `0x21` is known to us, so the check stays as it is. On such a part the log would warn
 "answered with chip id 0x21 (expected 0x23)", "Tamper" would never work and "Sensor fault" would stay on. If you see
 that warning, please open an issue with the id it shows.
 
@@ -181,8 +181,8 @@ compares the peak of the last half second, four times a second.
 
 **The order of the two delays is a trade-off.** The clear delay comes first, so a leak whose reading dips below the
 threshold for a moment neither turns "Water" off nor starts the 5 s again. With the wet delay first, one dip of 0.75 s
-turned "Water" off during a leak (0.55 s could be enough, depending on where it fell in the half-second peak), and
-dips every 4 s kept it off. The cost of this order is on a dry rope: the 2 s hold counts towards the 5 s.
+turned "Water" off during a leak (0.5 s was enough in one run of five, depending on where it fell in the half-second
+peak), and a 0.75 s dip every 4 s kept it off for as long as the dips went on. The cost of this order is on a dry rope: the 2 s hold counts towards the 5 s.
 
 | Dry rope with | "Water" |
 |---|---|

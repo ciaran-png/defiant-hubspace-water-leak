@@ -191,7 +191,7 @@ tested against a simulated bus ([`../tests/`](../tests/)), which does not show h
 | Accelerometer after a short power loss | not noticed; motion stayed off | register `0x11` is checked once a second and the set-up runs again when it is not `0x74` |
 | Motion just before a missed poll, or during a DevKit restart | cleared by the set-up, never shown | read before the set-up and shown on "Tamper" |
 | "Water" on delay | none | `delayed_on: 5s`, after the clear delay, so a short dip does not hide a leak. The trade-off is in doc 03 section 4 |
-| Humidity at full scale | top bit dropped, so raw `0x8000` showed 0 % | 100 % |
+| Humidity at full scale | top bit dropped, so raw `0x8000` would show 0 % | 100 % |
 
 ## 8. What you give up
 
@@ -229,6 +229,6 @@ tested against a simulated bus ([`../tests/`](../tests/)), which does not show h
 4. Open: buzzer (a soldered lead and a sweep), button and LED through the ESP32.
 5. Open: a run on the unit of what was added after the soldered build (section 7): the chip set-up checks, "Sensor fault", the "Water" on delay, the set-up after a short power loss and motion around a missed poll.
 6. Open: "rope unplugged" detection, the floor contacts, a reference check of temperature and humidity.
-7. Open: a sagging rail. Lower the supply in steps from 3.3 V with the rope wet and note the rail, "Water level", "Water" and "Sensor fault" at each step (section 8).
+7. Open: a sagging rail. With the cell out and a bench supply on the battery tabs, lower the supply in steps with the rope wet and note the 3.3 V rail, "Water level", "Water" and "Sensor fault" at each step (section 8).
 8. Open: which chip id other units read. Only `0x23` is accepted (doc 03 section 2).
 9. Open: the `aioafero` pull request, not opened yet; it waits for PR #128, the last open piece of the split of PR #125 (`../library/`).
