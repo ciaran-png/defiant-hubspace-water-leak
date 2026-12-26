@@ -50,12 +50,24 @@ capture can check it (the chip id, the order, the read-backs). Where `INT1` goes
 | Step | Detail | Evidence |
 |---|---|---|
 | Set-up | Nine writes: `0x0F`=`03`, `0x16`=`07`, `0x2A`=`04`, `0x19`=`04`, `0x20`=`05`, `0x21`=`07`, `0x28`=threshold, `0x11`=`74`, then `0x21`=`87` last | live |
+| Online check | The chip counts as online only when `0x00` reads `0x23`, `0x09` can be read and all nine writes are acknowledged. If not, a warning is logged and the set-up is tried again a second later | added after the soldered build, not run on a unit |
+| Motion before a missed poll | The set-up reads `0x09` before its writes clear it. Not zero = motion that was latched before a missed poll, or while the DevKit restarted, and "Tamper" turns on | added after the soldered build, checked against a simulated bus, not run on a unit |
+| Set-up check | Once a second, read `0x11`. Anything but `0x74` means the chip lost power between two polls and is back at its defaults (motion interrupt off), so the set-up runs again. A motion latched before the power loss is gone. The read-back of `74` is from the radio's capture above, not from the takeover | added after the soldered build, checked against a simulated bus, not run on a unit |
 | Differences from the radio | It writes `0x0F` and `0x20` outright (the radio only read them back) and skips `0x27`. The slope threshold is `0x28`, not the radio's `0xFF`: by the register map a lower value trips on a smaller movement | live |
 | Motion | Once a second, read `0x09` (interrupt status). Not zero = motion since the last read | live |
 | Clear | When `0x09` is not zero, write `0x21`=`87`. The interrupt is latched, so it has to be cleared before the next motion can show | live |
 
 Result, 12/11: the "Tamper" binary sensor in Home Assistant followed the board being moved across 15 motion
 events.
+
+**Limit: only chip id `0x23` is accepted.** That is what this unit reads. The preliminary STK8321 datasheet (v0.9.1)
+gives `0x21`. No part that reads `0x21` is known to us, so the check stays as it is. On such a part the log would warn
+"answered with chip id 0x21 (expected 0x23)", "Tamper" would never work and "Sensor fault" would stay on. If you see
+that warning, please open an issue with the id it shows.
+
+**Limit: a power loss that repeats every few seconds.** The set-up runs again each time, but motion that falls between
+the power loss and the new set-up is missed, and no fault shows because the chip answers in between. Seen against the
+simulated bus with a power loss every 3 s, not on a unit.
 
 Not verified: which bit of `0x09` is the slope interrupt (any set bit counts), the acceleration data registers,
 and how sensitive `0xFF` and `0x28` are in g.
@@ -85,10 +97,13 @@ All values are 16 bits, high byte first.
 
 ```text
 temperature (°C) = (signed 16-bit raw >> 3) x 0.03125
-humidity (%RH)   = (raw & 0x7FFF) / 32768 x 100
+humidity (%RH)   = raw / 32768 x 100, or 100 when the top bit is set (raw >= 0x8000)
 ```
 
 Worked from the capture: `0x17A0` >> 3 = 756, x 0.03125 = 23.6 °C (74.5 °F). `0x4BE9` = 19433, / 32768 = 59.3 %RH.
+
+The top bit of the humidity value is taken as "at full scale". Until this was added the bit was dropped, so a raw
+`0x8000` would have shown as 0 %. Neither has been seen on the unit.
 
 The raw temperature is treated as signed before the shift, so a reading below 0 °C comes out negative. That
 path has not been tested: the bench never went below room temperature.
@@ -96,7 +111,9 @@ path has not been tested: the bench never went below room temperature.
 ### What the takeover does
 
 It reads the two ids, writes the radio's own `0x0821` to register `0x03`, then reads `0x00` and `0x01`. Whether
-the chip would keep converting without that write was not tested.
+the chip would keep converting without that write was not tested. The published config goes on to the readings
+only when the ids read `0x5959` and `0x8315` and the write is acknowledged (added after the soldered build, not
+run on a unit).
 
 Result, 12/11: hundreds of readings into Home Assistant, 22.6 to 23.7 °C (72.7 to 74.6 °F) and 41.7 to 53.3 %RH.
 **These are values the stock firmware never reports** (doc 02 section 3).
@@ -153,15 +170,38 @@ Two limits of the ESP32's ADC shape the ends of that table. Its floor at this se
 |---|---|---|
 | Wet at or above | 1.05 V | 0.21 V under the lowest wet reading (1.26 V, soldered build, 12/17/2026) |
 | Dry below | 0.95 V | 0.04 V over the highest dry reading (0.91 V, damp braid) |
-| Clear delay | 2 s | the level must stay dry for 2 s before "Water" turns off |
+| Clear delay | 2 s, applied first | the level must stay dry for 2 s before it counts as dry. A shorter dry gap is bridged |
+| Wet delay | 5 s, applied second | the level, with short gaps bridged, must stay wet for 5 s before "Water" turns on (added after the soldered build, not run on a unit) |
 
 Until 12/17/2026 these were 1.30 and 1.15 V. A rope in a cup of water on the soldered build read only 1.26 to
 1.41 V, so a small leak could have gone unseen. The cost is that a braid still damp from a leak may take longer
 to clear.
 
-The band between 0.95 and 1.05 V holds the last state. The delay is there because water takes about three
+The band between 0.95 and 1.05 V holds the last state. The clear delay is there because water takes about three
 seconds to climb the braid, and a level crossing the band slowly must not flip the sensor back and forth. The
-ESPHome config takes 20 samples a second and compares the peak of the last half second, four times a second.
+wet delay is there for the soldered build, where a dry rope showed single half-second spikes to about 1.1 V
+(doc 04 section 4); it also means a leak shows 5 s later. The ESPHome config takes 20 samples a second and
+compares the peak of the last half second, four times a second.
+
+**The order of the two delays is a trade-off.** The clear delay comes first, so a leak whose reading dips below the
+threshold for a moment neither turns "Water" off nor starts the 5 s again. With the wet delay first, one dip of 0.75 s
+turned "Water" off during a leak (0.5 s was enough in one run of five, depending on where it fell in the half-second
+peak), and a 0.75 s dip every 4 s kept it off for as long as the dips went on. The cost of this order is on a dry rope: the 2 s hold counts towards the 5 s.
+
+| Dry rope with | "Water" |
+|---|---|
+| one spike of 0.1 or 0.5 s | stays off |
+| one wet burst of 2.45 s or less | stays off |
+| one wet burst of 2.5 or 2.55 s | turns on for a moment in some runs |
+| one wet burst of 2.6 s or more | turns on, at 2.6 s only for a moment |
+| 0.1 s spikes, one every 2.35 s or less | turns on after 5 s and stays on while they last |
+| 0.1 s spikes, one every 2.5 s | turned on in most one-minute runs, 5 s after the first spike at the earliest, and off again in some |
+| 0.1 s spikes, one every 2.75 s or more | stays off |
+| 0.5 s spikes, one every 2.5 s / 3 s / 3.5 s | turns on and stays on / turns on now and then / stays off |
+
+These are from ESPHome's own filter code (2026.10.0) run on a computer with made-up voltages, not from the unit. Dips
+in a wet reading have not been seen on the unit, and only single spikes have been seen on a dry rope. For a leak alarm a
+false alert was judged better than a missed leak.
 
 A damp braid is the case to watch. A rope that had been wet read about 0.9 V while drying and 0.18 V a day
 later. 0.9 V is close enough to the dry threshold that a rope lying somewhere damp may need its own numbers.

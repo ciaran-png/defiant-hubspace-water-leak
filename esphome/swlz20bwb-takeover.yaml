@@ -6,8 +6,10 @@
 # no solder): temperature and humidity (CHT8315), motion "Tamper" (STK8321), and "Water" from the 4 ft sensing rope.
 # Mapped by meter and logger but NOT verified end to end, so their entities start disabled in Home Assistant:
 # the push button, the status LED, the buzzer (held probes on Q2 and on Pad 5 made no sound; see docs/04).
-# This published file differs from the bench build in four small ways (docs/04 section 7); it validates and compiles
-# but has not itself been flashed.
+# This published file differs from the bench build (docs/04 section 7); it validates and compiles but has not itself
+# been flashed. Added after the soldered build and NOT yet run on any unit: the id and write checks at chip set-up,
+# the "Sensor fault" entity, the 5 s on-delay of "Water", the accelerometer's set-up again after a short power loss,
+# motion latched before a missed poll and 100 % humidity at full scale.
 #
 # Also available locally: temperature and humidity readings.
 #
@@ -42,7 +44,14 @@ substitutions:
   # damp braid about 0.91, tip in water 1.64 to 1.66, rope under water 3.155.
   water_wet_volts: "1.05"    # at or above: Water on
   water_dry_volts: "0.95"    # below: Water off
+  # The reading must stay wet this long before Water turns on; dry gaps under 2 s do not count as dry. The soldered
+  # build showed half-second spikes to about 1.1 V on a dry rope (docs/04 section 4); a wet rope stays over the
+  # threshold.
+  water_on_seconds: "5"
   cht_read_seconds: "10"     # how often temperature and humidity go to Home Assistant
+  # "Sensor fault" turns on when a chip has not answered for this many seconds in a row. One missed poll, which
+  # the soldered build shows now and then, counts as two (the poll, then the new set-up): keep this at 3 or more.
+  sensor_fault_seconds: "5"
   # STK8321 slope (any-motion) threshold, register 0x28. The stock radio writes 0xFF. The bench ran 0x28, which
   # trips on a nudge of the housing. Lower = more sensitive.
   stk_slope_threshold: "0x28"
@@ -163,8 +172,12 @@ binary_sensor:
   - platform: status
     name: "Status"
 
-  # Wet at or above water_wet_volts, dry below water_dry_volts. delayed_off: water climbing the braid takes about
-  # three seconds to settle, and the reading must stay dry for 2 s before "Water" clears, so it never chatters.
+  # Wet at or above water_wet_volts, dry below water_dry_volts. Keep delayed_off first. It holds "wet" through a
+  # dry gap shorter than 2 s, so a leak whose reading dips neither clears nor starts the wait again (and water
+  # climbing the braid, about three seconds, does not make it chatter). delayed_on: that held level must last
+  # water_on_seconds before "Water" turns on, so a single short spike on a dry rope does not turn it on. The cost:
+  # the 2 s hold counts towards the wait, so with 5 s one wet burst of about 2.5 s is enough for a short "on", and
+  # spikes that follow each other within 2 s are joined into one wet period (docs/03 section 4).
   - platform: analog_threshold
     id: water
     name: "Water"
@@ -175,6 +188,7 @@ binary_sensor:
       lower: ${water_dry_volts}
     filters:
       - delayed_off: 2s
+      - delayed_on: ${water_on_seconds}s
 
   # STK8321 at 0x0F: on when the interrupt status register 0x09 is not zero. Held 5 s after the last motion.
   - platform: template
@@ -183,6 +197,17 @@ binary_sensor:
     device_class: tamper
     filters:
       - delayed_off: 5s
+
+  # On when either chip has not answered for sensor_fault_seconds: the cell is out or too flat for the chips to
+  # answer, the J4 ribbon is unplugged (0x40 only) or a wire is off. A rail that sags while both chips still answer
+  # does not show here (docs/04 section 8). "Water" cannot show this: without the cell the rope line is expected
+  # to read low (derived, not measured), which looks dry. Set by the interval below, which also clears the
+  # readings of the chip that went away.
+  - platform: template
+    id: sensor_fault
+    name: "Sensor fault"
+    device_class: problem
+    entity_category: diagnostic
 
   # Optional, not verified through the DevKit. S1 pad B measured as tied to 3.3 V while pressed (active HIGH).
   - platform: gpio
@@ -282,13 +307,18 @@ interval:
       - lambda: |-
           static uint32_t tick = 0;
           static uint32_t cht_since = 0;   // seconds since the CHT8315 last came online
+          // Set-up attempts in a row on a chip that answered but was not accepted. A warning is logged on the
+          // first and then on every 30th, so a chip that keeps failing does not fill the log.
+          static uint32_t stk_refused = 0, cht_refused = 0;
+          static uint32_t stk_down = 0, cht_down = 0;   // seconds in a row without a good read of each chip
           tick++;
           uint8_t reg = 0x00, buf[2] = {0, 0};
+          bool stk_read = false;   // the STK8321's status was read in this round; its set-up alone does not count
 
-          // STK8321 accelerometer, 0x0F. Register 0x00 is the chip id (0x23).
+          // STK8321 accelerometer, 0x0F. Register 0x00 is the chip id (0x23). The chip counts as online only
+          // when that id reads back, its status can be read and every set-up write is acknowledged.
           if (!id(stk_ready)) {
             if (id(bus_a).write_readv(0x0F, &reg, 1, buf, 1) == esphome::i2c::ERROR_OK) {
-              ESP_LOGI("stk8321", "online, chip id 0x%02X (expected 0x23)", buf[0]);
               // The stock radio's set-up values (docs/03 section 2), with the slope threshold from the
               // substitution. 0x21 = 0x87 goes last: it latches the interrupt and clears any pending one.
               const uint8_t stk_init[9][2] = {
@@ -296,12 +326,31 @@ interval:
                 {0x20, 0x05}, {0x21, 0x07}, {0x28, ${stk_slope_threshold}},
                 {0x11, 0x74}, {0x21, 0x87},
               };
-              for (const auto &w : stk_init) id(bus_a).write(0x0F, w, 2);
-              id(stk_ready) = true;
+              // The set-up clears a latched motion, so read the status first: it still holds a motion from just
+              // before a missed poll, or from while the DevKit restarted.
+              uint8_t r09 = 0x09, pending = 0;
+              bool written = buf[0] == 0x23 &&
+                             id(bus_a).write_readv(0x0F, &r09, 1, &pending, 1) == esphome::i2c::ERROR_OK;
+              for (const auto &w : stk_init) {
+                written = written && id(bus_a).write(0x0F, w, 2) == esphome::i2c::ERROR_OK;
+              }
+              if (written) {
+                ESP_LOGI("stk8321", "online, chip id 0x%02X", buf[0]);
+                id(stk_ready) = true;
+                stk_refused = 0;
+                if (pending != 0) id(stk_motion).publish_state(true);
+              } else if (stk_refused++ % 30 == 0) {
+                ESP_LOGW("stk8321", "0x0F answered with chip id 0x%02X (expected 0x23) and was not set up: "
+                         "wrong id, or its status read or a set-up write was not acknowledged", buf[0]);
+              }
             }
           } else {
-            uint8_t r09 = 0x09, sts = 0;
-            if (id(bus_a).write_readv(0x0F, &r09, 1, &sts, 1) == esphome::i2c::ERROR_OK) {
+            // The set-up leaves 0x11 at 0x74. Any other value means the chip lost power between two polls and is
+            // back at its defaults, with motion detection off: set it up again.
+            uint8_t r09 = 0x09, sts = 0, r11 = 0x11, mode = 0;
+            if (id(bus_a).write_readv(0x0F, &r09, 1, &sts, 1) == esphome::i2c::ERROR_OK &&
+                id(bus_a).write_readv(0x0F, &r11, 1, &mode, 1) == esphome::i2c::ERROR_OK && mode == 0x74) {
+              stk_read = true;
               if (sts != 0) {
                 // The interrupt is latched: clear it, so the next read shows new motion only.
                 const uint8_t clr[2] = {0x21, 0x87};
@@ -313,20 +362,25 @@ interval:
             }
           }
 
-          // CHT8315 temperature and humidity, 0x40. Register 0xFE = 0x5959 (maker), 0xFF = 0x8315 (part).
+          // CHT8315 temperature and humidity, 0x40. Register 0xFE = 0x5959 (maker), 0xFF = 0x8315 (part). The
+          // chip counts as online only when both ids read back and the set-up write is acknowledged.
           if (!id(cht_ready)) {
-            uint8_t rfe = 0xFE;
-            if (id(bus_a).write_readv(0x40, &rfe, 1, buf, 2) == esphome::i2c::ERROR_OK) {
+            uint8_t rfe = 0xFE, rff = 0xFF, part[2] = {0, 0};
+            if (id(bus_a).write_readv(0x40, &rfe, 1, buf, 2) == esphome::i2c::ERROR_OK &&
+                id(bus_a).write_readv(0x40, &rff, 1, part, 2) == esphome::i2c::ERROR_OK) {
               uint16_t mfg = ((uint16_t)buf[0] << 8) | buf[1];
-              uint8_t rff = 0xFF;
-              id(bus_a).write_readv(0x40, &rff, 1, buf, 2);
-              uint16_t dev = ((uint16_t)buf[0] << 8) | buf[1];
-              ESP_LOGI("cht8315", "online, maker 0x%04X part 0x%04X (expected 0x5959, 0x8315)", mfg, dev);
+              uint16_t dev = ((uint16_t)part[0] << 8) | part[1];
               // The config value the stock radio writes to register 0x03.
               const uint8_t cfg[3] = {0x03, 0x08, 0x21};
-              id(bus_a).write(0x40, cfg, 3);
-              id(cht_ready) = true;
-              cht_since = 0;
+              if (mfg == 0x5959 && dev == 0x8315 && id(bus_a).write(0x40, cfg, 3) == esphome::i2c::ERROR_OK) {
+                ESP_LOGI("cht8315", "online, maker 0x%04X part 0x%04X", mfg, dev);
+                id(cht_ready) = true;
+                cht_since = 0;
+                cht_refused = 0;
+              } else if (cht_refused++ % 30 == 0) {
+                ESP_LOGW("cht8315", "0x40 answered with maker 0x%04X part 0x%04X (expected 0x5959, 0x8315) and "
+                         "was not set up: wrong id, or the set-up write was not acknowledged", mfg, dev);
+              }
             }
           }
           if (id(cht_ready)) {
@@ -338,16 +392,30 @@ interval:
               if (cht_since < 5 || tick % ${cht_read_seconds} == 0) {
                 // Temperature: signed 16-bit, top 13 bits, 0.03125 degC per step.
                 int16_t raw_t = (int16_t)(((uint16_t)tb[0] << 8) | tb[1]);
-                // Humidity: low 15 bits over 32768, in percent.
+                // Humidity: raw over 32768, in percent. The top bit set means full scale, 100 %.
                 uint16_t raw_h = ((uint16_t)hb[0] << 8) | hb[1];
                 id(cht_temperature).publish_state((float)(raw_t >> 3) * 0.03125f);
-                id(cht_humidity).publish_state((float)(raw_h & 0x7FFF) / 32768.0f * 100.0f);
+                id(cht_humidity).publish_state(raw_h >= 0x8000 ? 100.0f : (float)raw_h / 32768.0f * 100.0f);
               }
               cht_since++;
             } else {
               id(cht_ready) = false;
             }
           }
+
+          // "Sensor fault": a chip that has not been read for sensor_fault_seconds in a row. When a chip gets
+          // there, its last values are stale: "Tamper" goes off, temperature and humidity go to unknown.
+          // "Tamper" is sent off on every round of the fault: a set-up that works for a moment can report motion,
+          // and without a good read after it nothing else would clear it. Repeats do not restart its 5 s hold.
+          stk_down = stk_read ? 0 : stk_down + 1;
+          cht_down = id(cht_ready) ? 0 : cht_down + 1;
+          if (stk_down >= ${sensor_fault_seconds}) id(stk_motion).publish_state(false);
+          if (cht_down == ${sensor_fault_seconds}) {
+            id(cht_temperature).publish_state(NAN);
+            id(cht_humidity).publish_state(NAN);
+          }
+          id(sensor_fault).publish_state(stk_down >= ${sensor_fault_seconds} ||
+                                         cht_down >= ${sensor_fault_seconds});
 
           char stbuf[80];
           snprintf(stbuf, sizeof(stbuf), "STK(0x0F)=%s | CHT(0x40)=%s",
