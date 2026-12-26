@@ -7,10 +7,8 @@
   device dump.
 - **Checks run locally:** `tox -e lint`, `tox -e audit` and `tox -e docs` pass; tests on Python 3.12, 3.13 and
   3.14 each ran 1,075 passed at 100 percent coverage (5,468 statements, 0 missed).
-- **Why it waits:** it bumps the version to 9.6.0. PR #125 (color-sequence-v2) used the same number; it was
-  closed on December 15, 2026 and split into #126 and #127 (both merged, which added an unreleased
-  `Version 9.6.0` CHANGELOG section to `main`) and #128 (open). This one goes up after #128 settles, rebased
-  onto `main` with its entry folded into that section or moved to whichever version is then free.
+- **Before it is opened:** rebase onto `main`. It waited for PRs #126, #127 and #128, which are merged and in 9.6.0
+  (12/24/2026). Its version bump to 9.6.0 and the changelog entry need a new version number.
 
 ---
 
@@ -115,11 +113,8 @@ Quality gate, all passing:
   coverage 100% (TOTAL 5468 statements, 0 missed).
 - `uv run tox -e docs`: OK
 
-Version bumped to 9.6.0 with a CHANGELOG entry. The controllers index and a new controller page were added.
-
-**Version:** `main` already has an unreleased `Version 9.6.0` CHANGELOG section from #126 and #127. This
-entry can fold into that section, or move to 9.7.0 if 9.6.0 has shipped by then. Happy to follow whichever you
-prefer.
+CHANGELOG entry added (version number to be set at the rebase). The controllers index and a new controller page were
+added.
 
 ### Open questions for the maintainer
 

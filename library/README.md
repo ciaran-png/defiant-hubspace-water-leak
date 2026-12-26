@@ -5,13 +5,12 @@
 integration. Before it, no controller handled this class, so the Defiant `SWLZ20BWB` showed up only as a parent
 device with a battery level. The patch applies to `aioafero` at commit `359ecc0` (two commits after release 9.5.0).
 
-Status: prepared locally and tested, **not opened upstream yet**. The patch bumps the version to `9.6.0`.
-[`Expl0dingBanana/aioafero` PR #125](https://github.com/Expl0dingBanana/aioafero/pull/125) (per-segment patterns for the sister project) also used
-`9.6.0`; it was closed on December 15, 2026 and split into [#126](https://github.com/Expl0dingBanana/aioafero/pull/126) and [#127](https://github.com/Expl0dingBanana/aioafero/pull/127), both merged,
-and [#128](https://github.com/Expl0dingBanana/aioafero/pull/128), still open. `main` now has an unreleased `Version 9.6.0` CHANGELOG section from #126 and
-#127 (`pyproject.toml` is still `9.5.0`). This patch waits for #128, then gets rebased onto `main`, with its
-entry folded into that section or moved to whichever version is then free. The pull request text is in
-[`PR-DRAFT.md`](PR-DRAFT.md).
+Status: prepared locally and tested, **not opened upstream yet**. It waited for the per-segment work of the sister
+project ([#126](https://github.com/Expl0dingBanana/aioafero/pull/126), [#127](https://github.com/Expl0dingBanana/aioafero/pull/127) and [#128](https://github.com/Expl0dingBanana/aioafero/pull/128)). All three are merged and in `aioafero` 9.6.0, released
+12/24/2026. The patch still names version `9.6.0`, so it needs a rebase onto `main` with a new version number.
+Checked on 12/25/2026 against `main` at `cfdfd49` (9.6.1): only `CHANGELOG.rst` and the version line in `pyproject.toml`
+conflict. With `main`'s side taken for those two, all 1,718 tests pass at 100 percent coverage (5,882 statements).
+The pull request text is in [`PR-DRAFT.md`](PR-DRAFT.md).
 
 ## What it adds
 
